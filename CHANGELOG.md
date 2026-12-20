@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-20
+
+### Fixed — `operad doctor` on an npm install; status columns over ssh
+
+- `doctor` found an npm-installed CFC bridge (`$PREFIX/lib/node_modules`,
+  where `npm i -g` puts it on Termux) only through `/api/bridge`; the check
+  itself looked under bun's and `~/.npm`'s global dirs and reported it
+  missing. Its Termux:Boot fix now links the `watchdog.sh` of the running
+  install instead of `~/git/operad/watchdog.sh`, which exists only in a git
+  checkout.
+- `operad status` columns lined up only with colors on: the STATUS and ACT
+  cells were padded counting their ANSI codes, so over ssh or in a pipe every
+  later column drifted right. Cells are padded by visible width.
+
 ### Fixed — a daemon restart no longer brings back what you stopped or drops what is running
 
 - `operad stop <name>` (and the dashboard's Stop) is now remembered: boot
