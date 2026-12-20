@@ -822,6 +822,12 @@ async function checkDatabase(): Promise<CheckResult> {
   }
 }
 
+/** watchdog.sh of THIS install: beside dist/ in a git checkout and in the npm
+ *  package alike (same resolution as ensureWatchdog in tmx.ts). */
+function watchdogScriptPath(): string {
+  return join(dirname(realpathSync(__filename)), "..", "watchdog.sh");
+}
+
 /** CFC bridge (claude-chrome-android) — Android-only, optional. Enables
  *  /api/bridge + memory-pressure GC nudge for the Edge Canary CDP host. */
 function checkCfcBridge(): CheckResult {
@@ -829,6 +835,8 @@ function checkCfcBridge(): CheckResult {
   const candidates = [
     join(home, ".bun/install/global/node_modules/claude-chrome-android/dist/cli.js"),
     join(home, ".npm/lib/node_modules/claude-chrome-android/dist/cli.js"),
+    // `npm i -g` on Termux installs here (rest-handler.ts checks it too)
+    join(process.env.PREFIX ?? "/usr", "lib/node_modules/claude-chrome-android/dist/cli.js"),
   ];
   const found = candidates.find((p) => existsSync(p));
   if (found) {
@@ -971,7 +979,7 @@ export function checkBootHook(
         "the daemon, tmux or its Claude sessions until `operad stream` is run",
       fix:
         "Install Termux:Boot APK from F-Droid, then create the hook:\n" +
-        "  ln -sf ~/git/operad/watchdog.sh ~/.termux/boot/startup.sh\n" +
+        `  ln -sf ${watchdogScriptPath()} ~/.termux/boot/startup.sh\n` +
         "  (runs at the next phone reboot; it restarts the tree but does not\n" +
         "   protect it from Termux app death — see docs/persistence.md)",
     };
@@ -982,7 +990,7 @@ export function checkBootHook(
       name: "termux-boot-hook",
       status: "fail",
       message: `~/.termux/boot/startup.sh is a broken symlink (target does not exist: ${readlinkSync(hookPath)})`,
-      fix: "ln -sfn ~/git/operad/watchdog.sh ~/.termux/boot/startup.sh",
+      fix: `ln -sfn ${watchdogScriptPath()} ~/.termux/boot/startup.sh`,
     };
   }
   try {
