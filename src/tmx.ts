@@ -1852,9 +1852,16 @@ function formatDaemonStatus(data: DaemonStatusData): void {
           ? `${RED}${s.consecutive_failures} fail${RESET}`
           : `${GREEN}ok${RESET}`)
         : `${DIM}-${RESET}`;
-      console.log(`${s.name.padEnd(22)} ${status.padEnd(27)} ${actIcon.padEnd(17)} ${rss.padEnd(8)} ${uptime.padEnd(10)} ${health}`);
+      console.log(`${s.name.padEnd(22)} ${padVisible(status, 18)} ${padVisible(actIcon, 8)} ${rss.padEnd(8)} ${uptime.padEnd(10)} ${health}`);
     }
   }
+}
+
+/** padEnd by visible width: color codes (absent when stdout is not a TTY)
+ *  must not count, or the columns drift between colored and plain output. */
+function padVisible(text: string, width: number): string {
+  const visible = text.replace(/\x1b\[[0-9;]*m/g, "").length;
+  return text + " ".repeat(Math.max(0, width - visible));
 }
 
 /** Format memory command output */
