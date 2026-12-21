@@ -1,6 +1,6 @@
 ---
 name: operad-debugging
-description: Use when working on operad Debugging & Operations: user reports operad/tmx not starting, crashing, or misbehaving; user asks about daemon status, logs, or session issues; debugging platform-specific problems
+description: "Use when working on operad Debugging & Operations: user reports operad/tmx not starting, crashing, or misbehaving; user asks about daemon status, logs, or session issues; debugging platform-specific problems"
 ---
 
 # operad Debugging & Operations

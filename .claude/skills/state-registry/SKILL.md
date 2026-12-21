@@ -1,6 +1,6 @@
 ---
 name: state-registry
-description: Use when working on State & Registry Operations: user asks about session state, state file, or registry; debugging stuck sessions, stale state, or registry entries; working on `src/state.ts`, `src/registry.ts`, or state-related daemon code
+description: "Use when working on State & Registry Operations: user asks about session state, state file, or registry; debugging stuck sessions, stale state, or registry entries; working on `src/state.ts`, `src/registry.ts`, or state-related daemon code"
 ---
 
 # State & Registry Operations

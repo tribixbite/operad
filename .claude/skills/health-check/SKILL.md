@@ -1,6 +1,6 @@
 ---
 name: health-check
-description: Use when working on Health Check Configuration: user asks about health checks, monitoring, or session health; debugging degraded/failed sessions; working on `src/health.ts` or health-related config
+description: "Use when working on Health Check Configuration: user asks about health checks, monitoring, or session health; debugging degraded/failed sessions; working on `src/health.ts` or health-related config"
 ---
 
 # Health Check Configuration

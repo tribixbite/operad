@@ -1,6 +1,6 @@
 ---
 name: operad-quick-reference
-description: Use when operating the operad/tmx orchestrator day to day: its CLI commands, sessions, services, dashboard and config at a glance.
+description: "Use when operating the operad/tmx orchestrator day to day: its CLI commands, sessions, services, dashboard and config at a glance."
 ---
 
 # Operad/TMX -- Orchestrator Quick Reference

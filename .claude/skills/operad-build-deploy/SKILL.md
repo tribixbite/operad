@@ -1,6 +1,6 @@
 ---
 name: operad-build-deploy
-description: Use when working on operad Build & Deploy: user asks to build, release, publish, or deploy operad; user asks to update the landing page or dashboard
+description: "Use when working on operad Build & Deploy: user asks to build, release, publish, or deploy operad; user asks to update the landing page or dashboard"
 ---
 
 # operad Build & Deploy

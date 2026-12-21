@@ -1,6 +1,6 @@
 ---
 name: release
-description: Use when releasing operad: publishing to npm, bumping the version, tagging, or the user asks for /release.
+description: "Use when releasing operad: publishing to npm, bumping the version, tagging, or the user asks for /release."
 ---
 
 # Release
