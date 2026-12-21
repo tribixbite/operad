@@ -1,6 +1,11 @@
+---
+name: operad-quick-reference
+description: Use when operating the operad/tmx orchestrator day to day: its CLI commands, sessions, services, dashboard and config at a glance.
+---
+
 # Operad/TMX -- Orchestrator Quick Reference
 
-Concise operational reference for the tmx orchestrator. For build/deploy see `operad-build-deploy.md`, for debugging see `operad-debugging.md`.
+Concise operational reference for the tmx orchestrator. For build/deploy see the `operad-build-deploy` skill, for debugging the `operad-debugging` skill.
 
 ## Commands
 

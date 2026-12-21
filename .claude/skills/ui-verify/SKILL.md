@@ -1,3 +1,8 @@
+---
+name: ui-verify
+description: Use when working on UI Verification: after deploying dashboard changes that need visual confirmation; user says "check the UI", "take a screenshot", "verify the page"
+---
+
 # UI Verification
 
 ## Triggers

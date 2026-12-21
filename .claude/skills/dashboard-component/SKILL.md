@@ -1,3 +1,8 @@
+---
+name: dashboard-component
+description: Use when working on Dashboard Component Development: user asks to create or modify a Svelte dashboard component; working on any file in `dashboard/src/components/`
+---
+
 # Dashboard Component Development
 
 ## Triggers

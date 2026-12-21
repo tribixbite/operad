@@ -1,3 +1,8 @@
+---
+name: agent-development
+description: Use when working on Agent Development: user asks to create, modify, or debug an agent definition; working on `src/agents.ts`, `src/cognitive.ts`, or `src/daemon.ts` agent-related code
+---
+
 # Agent Development
 
 ## Triggers

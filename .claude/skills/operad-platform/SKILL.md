@@ -1,3 +1,8 @@
+---
+name: operad-platform
+description: Use when working on operad Platform Abstraction: adding new platform-specific functionality; porting operad to a new platform; debugging platform-specific behavior differences
+---
+
 # operad Platform Abstraction
 
 ## Triggers
