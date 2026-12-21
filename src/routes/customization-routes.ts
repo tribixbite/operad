@@ -97,9 +97,12 @@ export function isReadableCustomizationFile(filePath: string): boolean {
 /**
  * Collect skills from a skills root into `out`.
  *
- * Claude Code supports two layouts and the dashboard has to show both:
+ * Two layouts exist on disk and this scanner reads both:
  *   • flat file      ~/.claude/skills/bun-web-dev.md
  *   • directory      ~/.claude/skills/brainstorming/SKILL.md
+ * Only the directory form is a skill to any agent, Claude Code included (a
+ * loose .md is never listed or loaded); callers drop flat files per root via
+ * SkillRoot.flatFiles.
  *
  * Only the flat form was listed before, so directory skills — which is what
  * every plugin-installed skill and every symlinked skill library uses — were
@@ -158,8 +161,11 @@ export interface SkillRoot {
   scope: SkillScope;
   agents: SkillAgent[];
   /**
-   * Whether a flat `<name>.md` counts as a skill. Only Claude Code accepts
-   * that form; Codex and agy load `<name>/SKILL.md` directories only.
+   * Whether a flat `<name>.md` counts as a skill. No agent loads that form:
+   * Claude Code, Codex and agy all discover `<name>/SKILL.md` directories
+   * only (verified for Claude Code 2026-12-20: 25 loose files in
+   * ~/.claude/skills were absent from its skill list until each was moved to
+   * <name>/SKILL.md), so listing them would show skills that never load.
    */
   flatFiles: boolean;
 }
@@ -189,7 +195,7 @@ export interface SkillEntry {
  */
 export function userSkillRoots(home: string): SkillRoot[] {
   return [
-    { dir: join(home, ".claude", "skills"), scope: "user", agents: ["Claude Code"], flatFiles: true },
+    { dir: join(home, ".claude", "skills"), scope: "user", agents: ["Claude Code"], flatFiles: false },
     { dir: join(home, ".codex", "skills"), scope: "user", agents: ["Codex"], flatFiles: false },
     { dir: join(home, ".agents", "skills"), scope: "user", agents: ["Codex"], flatFiles: false },
     { dir: join(home, ".gemini", "config", "skills"), scope: "user", agents: ["agy"], flatFiles: false },
@@ -204,7 +210,7 @@ export function userSkillRoots(home: string): SkillRoot[] {
  */
 export function projectSkillRoots(projectPath: string): SkillRoot[] {
   return [
-    { dir: join(projectPath, ".claude", "skills"), scope: "project", agents: ["Claude Code"], flatFiles: true },
+    { dir: join(projectPath, ".claude", "skills"), scope: "project", agents: ["Claude Code"], flatFiles: false },
     { dir: join(projectPath, ".agents", "skills"), scope: "project", agents: ["Codex", "agy"], flatFiles: false },
     { dir: join(projectPath, ".agent", "skills"), scope: "project", agents: ["agy"], flatFiles: false },
     { dir: join(projectPath, "_agents", "skills"), scope: "project", agents: ["agy"], flatFiles: false },

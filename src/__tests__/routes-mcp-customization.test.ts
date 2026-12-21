@@ -588,16 +588,19 @@ describe("CustomizationRoutes.cmdCustomization()", () => {
     expect(claudeMds.some((m) => m.path === claudeMd)).toBe(true);
   });
 
-  test("picks up project skills (.md files) from <projectPath>/.claude/skills/", () => {
+  test("picks up project skills (<name>/SKILL.md) from <projectPath>/.claude/skills/, not loose .md", () => {
     const skillsDir = join(fc.dir, ".claude", "skills");
-    mkdirSync(skillsDir, { recursive: true });
-    writeFileSync(join(skillsDir, "test-skill.md"), "# Test skill", "utf-8");
+    mkdirSync(join(skillsDir, "test-skill"), { recursive: true });
+    writeFileSync(join(skillsDir, "test-skill", "SKILL.md"), "# Test skill", "utf-8");
+    // Claude Code never loads a loose .md in a skills dir, so it is not listed.
+    writeFileSync(join(skillsDir, "loose-notes.md"), "# Notes", "utf-8");
     const routes = new CustomizationRoutes(fc.ctx);
     const result = routes.cmdCustomization(fc.dir);
     expect(result.ok).toBe(true);
     const skills = (result.data as { skills: Array<{ name: string; scope: string }> }).skills;
     const projSkill = skills.find((s) => s.name === "test-skill" && s.scope === "project");
     expect(projSkill).toBeDefined();
+    expect(skills.find((s) => s.name === "loose-notes")).toBeUndefined();
   });
 
   test("reflects hooks defined in project settings.json", () => {
@@ -1069,16 +1072,19 @@ describe("userSkillRoots / projectSkillRoots / collectSkills", () => {
     expect(skills[0].agents).toEqual(["Claude Code", "Codex"]);
   });
 
-  test("Codex and agy roots list only directory skills; Claude Code also takes flat .md", () => {
-    // Codex and agy only load directory skills with SKILL.md; a stray .md in
-    // their roots is not a skill. Claude Code still accepts flat files.
+  test("every root lists only directory skills; a loose .md is not a skill", () => {
+    // No agent loads a loose .md from a skills root, Claude Code included
+    // (verified 2026-12-20), so none of them is listed.
     const home = fc.dir;
     mkdirSync(join(home, ".codex", "skills"), { recursive: true });
     writeFileSync(join(home, ".codex", "skills", "notes.md"), "x", "utf-8");
     mkdirSync(join(home, ".claude", "skills"), { recursive: true });
     writeFileSync(join(home, ".claude", "skills", "flat.md"), "x", "utf-8");
+    mkdirSync(join(home, ".claude", "skills", "real"), { recursive: true });
+    writeFileSync(join(home, ".claude", "skills", "real", "SKILL.md"), "x", "utf-8");
     const names = collectSkills(userSkillRoots(home)).map((s) => s.name);
-    expect(names).toContain("flat");
+    expect(names).toContain("real");
+    expect(names).not.toContain("flat");
     expect(names).not.toContain("notes");
   });
 
