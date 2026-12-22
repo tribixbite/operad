@@ -123,10 +123,29 @@ The Operit review (commit `4c2b20c`+) ported the DAG workflow engine. Items not 
   carry. Every entry observed so far is `standard`, so nothing is mispriced
   today, but a batch-heavy workload would read high.
 
-- **Dashboard type debt.** `bunx svelte-check` reports 58 errors across 27
-  files, all pre-existing and unrelated to any single feature — mostly
-  `Property 'x' does not exist on type 'never'` from untyped store access.
-  Worth a dedicated pass rather than opportunistic fixes.
+## Deferred from the 2026-11 soft-restart + agent-settings work
+
+- **Soft restart has no recorded end-to-end run from `operad stream`.**
+  `am hang --allow-restart` was reproduced by hand (sessions left com.termux's
+  cgroup), but the `[adb] soft_restart` step inside `operad stream` and the
+  shortened watchdog wait have not been timed on a device. The daemon wiring
+  has no unit test; `soft-restart.ts` itself does. Running it drops Wi-Fi (and
+  adb over Wi-Fi) for a few seconds — ask before running it. See
+  `docs/persistence.md`.
+- **Recovery after Termux is killed** (`termux-job-scheduler` job 4242) is
+  untested: needs a real LMK kill or force-stop of com.termux.
+- **Codex settings are read-only** on the dashboard (`agent-settings.ts`):
+  rewriting `~/.codex/config.toml` would drop its comments. Editing needs a
+  comment-preserving TOML writer or a targeted line edit.
+- **Skill creation is Claude Code only.** The Skills "+" button writes to
+  `~/.claude/skills` / `<project>/.claude/skills`; it cannot create a Codex or
+  agy skill (`~/.codex/skills`, `~/.gemini/config/skills`, `.agents/skills`).
+- **Unconfirmed agent reads.** `~/.agents/skills` is listed as Codex-only;
+  whether agy also loads it is unverified. The enum options for
+  `permissions.defaultMode` and `effortLevel` were taken from current Claude
+  Code and will drift as it changes.
+- **`cleanupPeriodDays` is clamped to ≥ 1** in the dashboard editor because 0
+  disables transcript retention; the field cannot set 0 on purpose.
 
 ## Quality of life
 
@@ -135,4 +154,4 @@ The Operit review (commit `4c2b20c`+) ported the DAG workflow engine. Items not 
 
 ---
 
-Last updated: 2026-08-22.
+Last updated: 2026-12-22.
