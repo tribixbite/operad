@@ -372,7 +372,10 @@ describe.skipIf(process.platform === "win32")("IpcClient.isRunning()", () => {
     // Wait a moment for the server port to release.
     await new Promise((r) => setTimeout(r, 100));
 
-    const client = new IpcClient(sockPath);
+    // close() unlinks the socket, so isRunning() takes the missing-socket
+    // path and probes the dashboard: switch that off, or a live operad on
+    // this machine answers and the test reads "running".
+    const client = new IpcClient(sockPath, { fallbackUrl: null });
     const running = await client.isRunning();
     cleanup();
     // isRunning should detect the ECONNREFUSED/ENOENT and return false.

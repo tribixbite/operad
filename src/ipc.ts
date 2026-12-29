@@ -195,9 +195,17 @@ export class IpcServer {
  */
 export class IpcClient {
   readonly socketPath: string;
+  /** Dashboard URL probed when the socket file is missing; null skips the probe. */
+  private readonly fallbackUrl: string | null;
 
-  constructor(socketPath: string) {
+  /**
+   * @param opts.fallbackUrl  dashboard status URL for the missing-socket
+   *   liveness probe (default the standard port). Tests pass null: on a
+   *   machine with operad running, the real daemon would answer it.
+   */
+  constructor(socketPath: string, opts: { fallbackUrl?: string | null } = {}) {
     this.socketPath = socketPath;
+    this.fallbackUrl = opts.fallbackUrl === undefined ? "http://127.0.0.1:18970/api/status" : opts.fallbackUrl;
   }
 
   /** Check if the daemon is running (socket exists and is connectable) */
@@ -233,10 +241,11 @@ export class IpcClient {
    * daemon process survived. The daemon's health sweep will re-create the socket.
    */
   private async checkHttpFallback(): Promise<boolean> {
+    if (this.fallbackUrl === null) return false;
     try {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 2000);
-      const resp = await fetch("http://127.0.0.1:18970/api/status", {
+      const resp = await fetch(this.fallbackUrl, {
         signal: controller.signal,
       });
       clearTimeout(timeout);
