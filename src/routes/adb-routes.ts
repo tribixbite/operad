@@ -1,7 +1,7 @@
 /**
  * adb-routes.ts — ADB device management REST API route handlers.
  *
- * Handles GET /api/adb, POST /api/adb/connect,
+ * Handles GET /api/adb, POST /api/adb/connect, POST /api/adb/reconnect/:name,
  * POST /api/adb/disconnect, and POST /api/adb/disconnect/:serial.
  *
  * Extracted from RestHandler (rest-handler.ts) as part of domain split.
@@ -10,6 +10,15 @@
 import { spawnSync } from "node:child_process";
 import type { OrchestratorContext } from "../orchestrator-context.js";
 import { detectPlatform } from "../platform/platform.js";
+import {
+  DEFAULT_ADB_SERVER,
+  adbServerPorts,
+  listAdbServer,
+  matchExpectedDevices,
+  probeMissing,
+  type AdbExpectedDeviceStatus,
+  type AdbListedDevice,
+} from "../adb-devices.js";
 
 /** Resolve ADB binary path via platform abstraction */
 const ADB_BIN = detectPlatform().resolveAdbPath() ?? "adb";
@@ -19,6 +28,53 @@ const ADB_BIN = detectPlatform().resolveAdbPath() ?? "adb";
  */
 export class AdbRoutes {
   constructor(private readonly ctx: OrchestratorContext) {}
+
+  /**
+   * GET /api/adb: what the shared server lists (`devices`, with model
+   * attributes) plus the status of every configured `[[adb.device]]`
+   * (`expected`), probed over TCP when no server lists it.
+   */
+  async getAdbOverview(): Promise<{ devices: AdbListedDevice[]; expected: AdbExpectedDeviceStatus[] }> {
+    const configured = this.ctx.config.adb.devices ?? [];
+    const listings = adbServerPorts(configured).map((port) => {
+      try {
+        return listAdbServer(ADB_BIN, port);
+      } catch (err) {
+        this.ctx.log.warn("adb devices failed", { server: port, err: String(err) });
+        return { server: port, devices: [] };
+      }
+    });
+    const expected = matchExpectedDevices(configured, listings);
+    await probeMissing(expected);
+    const shared = listings.find((l) => l.server === DEFAULT_ADB_SERVER)?.devices ?? [];
+    return { devices: shared, expected };
+  }
+
+  /**
+   * POST /api/adb/reconnect/:name: `adb [-P server] connect host:port` for a
+   * configured device. Only configured devices can be targeted, so the route
+   * never passes a client-supplied address to adb.
+   */
+  adbReconnectDevice(name: string): { status: number; data: unknown } {
+    const dev = (this.ctx.config.adb.devices ?? []).find((d) => d.name === name);
+    if (!dev) return { status: 404, data: { ok: false, message: `No [[adb.device]] named ${name}` } };
+    if (dev.port === undefined) {
+      return { status: 400, data: { ok: false, message: `${name} has no port configured (rotating wireless-debugging port); pair it from the device` } };
+    }
+    const server = dev.server ?? DEFAULT_ADB_SERVER;
+    const target = `${dev.host}:${dev.port}`;
+    const args = server === DEFAULT_ADB_SERVER ? ["connect", target] : ["-P", String(server), "connect", target];
+    try {
+      const r = spawnSync(ADB_BIN, args, { encoding: "utf-8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
+      const message = ((r.stdout ?? "") + (r.stderr ?? "")).trim().split("\n").pop() ?? "";
+      // adb exits 0 even on "failed to connect"; the text is the only signal.
+      const ok = /connected to/.test(message) && !/failed|unable/i.test(message);
+      if (ok && server === DEFAULT_ADB_SERVER) this.ctx.invalidateAdbSerial();
+      return { status: ok ? 200 : 502, data: { ok, message } };
+    } catch (err) {
+      return { status: 500, data: { ok: false, message: (err as Error).message } };
+    }
+  }
 
   /** List connected ADB devices */
   getAdbDevices(): { devices: { serial: string; state: string }[] } {

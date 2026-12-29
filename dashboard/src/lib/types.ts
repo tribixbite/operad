@@ -122,11 +122,37 @@ export interface BridgeHealth {
 export interface AdbDevice {
   serial: string;
   state: string;
+  /** From `adb devices -l`, when adb reports them. */
+  model?: string;
+  product?: string;
+  device?: string;
+  transportId?: string;
+}
+
+/** Silhouette for a device tile (mirrors AdbDeviceIcon in the daemon's types.ts). */
+export type AdbDeviceIconKind = "phone" | "phone-stylus" | "pixel" | "tablet" | "emulator";
+
+/** A configured `[[adb.device]]` and what adb says about it right now. */
+export interface AdbExpectedDevice {
+  name: string;
+  host: string;
+  port: number | null;
+  server: number;
+  /** online | unauthorized | offline (listed but no transport) | missing (not listed anywhere) */
+  status: "online" | "unauthorized" | "offline" | "missing";
+  state: string | null;
+  serial: string | null;
+  servers: number[];
+  model: string | null;
+  icon: AdbDeviceIconKind;
+  /** Missing devices with a port: did the port accept TCP? null = not probed. */
+  reachable: boolean | null;
 }
 
 /** ADB status response from daemon */
 export interface AdbStatus {
   devices: AdbDevice[];
+  expected?: AdbExpectedDevice[];
   connecting?: boolean;
 }
 

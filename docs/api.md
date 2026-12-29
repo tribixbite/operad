@@ -1187,7 +1187,18 @@ List packages registered for auto-stop on memory pressure.
 Toggle auto-stop for a package.
 
 #### `GET /api/adb`
-List connected ADB devices.
+`{ devices, expected }`. `devices`: what the shared adb server (5037) lists,
+from `adb devices -l` — `{ serial, state, model?, product?, device?, transportId? }`.
+`expected`: one entry per configured `[[adb.device]]`, matched across every
+server a device is configured on — `{ name, host, port, server, status, state,
+serial, servers, model, icon, reachable }`, where `status` is `online`,
+`unauthorized`, `offline` or `missing`, and `reachable` is the TCP probe result
+for a missing device with a port (`null` when not probed).
+
+#### `POST /api/adb/reconnect/:name`
+`adb [-P server] connect host:port` for the `[[adb.device]]` with that name.
+404 for an unknown name, 400 when the device has no `port`, 502 when adb
+reports a failed connect. Only configured devices can be targeted.
 
 #### `POST /api/adb/connect`
 Initiate wireless ADB connection (runs `connect_script`).

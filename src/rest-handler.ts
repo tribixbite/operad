@@ -699,7 +699,13 @@ export class RestHandler {
         }
         case "adb":
           if (!name) {
-            return { status: 200, data: this.adbRoutes.getAdbDevices() };
+            return { status: 200, data: await this.adbRoutes.getAdbOverview() };
+          }
+          if (name === "reconnect") {
+            if (method !== "POST") return { status: 405, data: { error: "Method not allowed" } };
+            const devName = segments[2] ?? "";
+            if (!devName) return { status: 400, data: { error: "Device name required" } };
+            return this.adbRoutes.adbReconnectDevice(devName);
           }
           if (name === "connect") {
             if (method !== "POST") return { status: 405, data: { error: "Method not allowed" } };

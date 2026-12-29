@@ -603,6 +603,25 @@ export async function fetchAdbDevices(): Promise<import("./types").AdbDevice[]> 
 }
 
 /** Initiate ADB wireless connection */
+/** Shared-server devices plus the status of every configured [[adb.device]]. */
+export async function fetchAdbOverview(): Promise<import("./types").AdbStatus> {
+  const res = await fetch("/api/adb");
+  const data = await checkedJson<import("./types").AdbStatus>(res);
+  return { devices: data.devices ?? [], expected: data.expected ?? [] };
+}
+
+/** `adb connect` a configured device by its [[adb.device]] name. */
+export async function adbReconnect(name: string): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const res = await fetch(`/api/adb/reconnect/${encodeURIComponent(name)}`, { method: "POST" });
+    noteResponse(res);
+    // 4xx/5xx still carry { ok:false, message } — read the body rather than throw.
+    return (await res.json()) as { ok: boolean; message?: string };
+  } catch {
+    return { ok: false, message: "Request failed" };
+  }
+}
+
 export async function adbConnect(): Promise<{ ok: boolean; message?: string }> {
   try {
     const res = await fetch("/api/adb/connect", { method: "POST" });

@@ -1,0 +1,218 @@
+/**
+ * adb-devices.ts — which of the user's dedicated test devices are reachable
+ * over adb right now.
+ *
+ * A device that drops off Wi-Fi does not show up in `adb devices` as
+ * "offline": it disappears from the list. So "is my test phone down?" can only
+ * be answered against a list of devices that are expected to be there — the
+ * `[[adb.device]]` entries in the config. Each one is matched against what
+ * every relevant adb server lists (test phones often live on a private server,
+ * `adb -P 5038`, kept apart from the shared one), and a device no server lists
+ * is probed over TCP to tell "phone up, adb not attached" from "host gone".
+ *
+ * Pure parsing/matching lives here so it is unit-testable; spawning adb and
+ * probing sockets are thin wrappers at the bottom.
+ */
+
+import { spawnSync } from "node:child_process";
+import { Socket } from "node:net";
+import type { AdbDeviceIcon, AdbExpectedDevice } from "./types.js";
+
+/** The port of the adb server every plain `adb` command talks to. */
+export const DEFAULT_ADB_SERVER = 5037;
+
+/** One line of `adb devices -l`. */
+export interface AdbListedDevice {
+  serial: string;
+  /** device | offline | unauthorized | recovery | "no permissions (…)" … */
+  state: string;
+  model?: string;
+  product?: string;
+  device?: string;
+  transportId?: string;
+}
+
+/** Everything one adb server lists. */
+export interface AdbServerListing {
+  server: number;
+  devices: AdbListedDevice[];
+}
+
+/**
+ * online       — listed with state "device": usable.
+ * unauthorized — listed, but the phone has not accepted this host's key.
+ * offline      — listed, but adb lost the transport (often after a Wi-Fi rejoin).
+ * missing      — no server lists it: not connected at all.
+ */
+export type AdbExpectedStatus = "online" | "unauthorized" | "offline" | "missing";
+
+/** A configured device and what adb says about it. */
+export interface AdbExpectedDeviceStatus {
+  name: string;
+  host: string;
+  port: number | null;
+  /** Server reconnects go to. */
+  server: number;
+  status: AdbExpectedStatus;
+  /** Raw adb state when listed (e.g. "no permissions (…)"), else null. */
+  state: string | null;
+  /** Serial it is listed under, null when missing. */
+  serial: string | null;
+  /** Servers that list it. */
+  servers: number[];
+  model: string | null;
+  icon: AdbDeviceIcon;
+  /**
+   * For a missing device with a known port: whether the port accepted a TCP
+   * connection (phone up, adb just not attached). null = not probed.
+   */
+  reachable: boolean | null;
+}
+
+/** Every icon the dashboard can draw. Kept here so config validation and UI agree. */
+export const ADB_DEVICE_ICONS: readonly AdbDeviceIcon[] = ["phone", "phone-stylus", "pixel", "tablet", "emulator"];
+
+/** Parse `adb devices -l`. Banners ("* daemon started…") and the header are skipped. */
+export function parseAdbDevicesLong(stdout: string): AdbListedDevice[] {
+  const out: AdbListedDevice[] = [];
+  for (const raw of stdout.split("\n")) {
+    const line = raw.trim();
+    if (!line || line.startsWith("*") || line.startsWith("List of devices")) continue;
+    const tokens = line.split(/\s+/);
+    const serial = tokens[0];
+    // The state runs until the first key:value attribute; it can be several
+    // words ("no permissions (user in plugdev)").
+    const stateTokens: string[] = [];
+    let i = 1;
+    for (; i < tokens.length && !/^[a-z_]+:/.test(tokens[i]); i++) stateTokens.push(tokens[i]);
+    if (stateTokens.length === 0) continue;
+    const dev: AdbListedDevice = { serial, state: stateTokens.join(" ") };
+    for (; i < tokens.length; i++) {
+      const at = tokens[i].indexOf(":");
+      const key = tokens[i].slice(0, at);
+      const val = tokens[i].slice(at + 1);
+      if (key === "model") dev.model = val;
+      else if (key === "product") dev.product = val;
+      else if (key === "device") dev.device = val;
+      else if (key === "transport_id") dev.transportId = val;
+    }
+    out.push(dev);
+  }
+  return out;
+}
+
+/**
+ * Pick a silhouette from the model adb reports. Samsung model numbers encode
+ * the line: SM_N = Note and SM_S9x8 = S Ultra (both carry an S Pen), SM_P /
+ * SM_T / SM_X = Galaxy Tab.
+ */
+export function inferDeviceIcon(model: string | undefined, serial?: string): AdbDeviceIcon {
+  const m = (model ?? "").toUpperCase();
+  if (m.startsWith("PIXEL")) return "pixel";
+  if (/^SM_N/.test(m) || /^SM_S9\d8/.test(m)) return "phone-stylus";
+  if (/^SM_[PTX]\d/.test(m) || m.includes("TABLET")) return "tablet";
+  if (!m && serial?.startsWith("emulator-")) return "emulator";
+  return "phone";
+}
+
+/** Host part of a serial ("192.168.0.5:5555" → "192.168.0.5"); serials without a port are returned whole. */
+function serialHost(serial: string): string {
+  const m = /^(.*):(\d+)$/.exec(serial);
+  return m ? m[1] : serial;
+}
+
+const STATUS_RANK: Record<AdbExpectedStatus, number> = { online: 3, unauthorized: 2, offline: 1, missing: 0 };
+
+function statusOf(state: string): AdbExpectedStatus {
+  if (state === "device") return "online";
+  if (state === "unauthorized") return "unauthorized";
+  return "offline";
+}
+
+/**
+ * Match each configured device against every server's listing.
+ *
+ * A device matches a listed entry when the configured host equals the entry's
+ * serial (host given as a full serial) or its host part — the port is ignored,
+ * because Android's wireless-debugging port rotates. `model`, when set,
+ * narrows the match (two devices behind one host). Across servers the best
+ * state wins: online on the private server beats a stale entry on the shared one.
+ */
+export function matchExpectedDevices(
+  expected: readonly AdbExpectedDevice[],
+  listings: readonly AdbServerListing[],
+): AdbExpectedDeviceStatus[] {
+  return expected.map((cfg) => {
+    let best: { dev: AdbListedDevice; status: AdbExpectedStatus } | null = null;
+    const servers: number[] = [];
+    for (const { server, devices } of listings) {
+      let onThisServer = false;
+      for (const dev of devices) {
+        if (dev.serial !== cfg.host && serialHost(dev.serial) !== cfg.host) continue;
+        if (cfg.model && dev.model && dev.model !== cfg.model) continue;
+        onThisServer = true;
+        const status = statusOf(dev.state);
+        if (!best || STATUS_RANK[status] > STATUS_RANK[best.status]) best = { dev, status };
+      }
+      if (onThisServer) servers.push(server);
+    }
+    const model = best?.dev.model ?? cfg.model ?? null;
+    return {
+      name: cfg.name,
+      host: cfg.host,
+      port: cfg.port ?? null,
+      server: cfg.server ?? DEFAULT_ADB_SERVER,
+      status: best?.status ?? "missing",
+      state: best?.dev.state ?? null,
+      serial: best?.dev.serial ?? null,
+      servers,
+      model,
+      icon: cfg.icon ?? inferDeviceIcon(model ?? undefined, best?.dev.serial ?? cfg.host),
+      reachable: null,
+    };
+  });
+}
+
+/** adb servers to list: the shared one plus every server a device is configured on. */
+export function adbServerPorts(expected: readonly AdbExpectedDevice[]): number[] {
+  const ports = new Set<number>([DEFAULT_ADB_SERVER]);
+  for (const d of expected) if (d.server) ports.add(d.server);
+  return [...ports].sort((a, b) => a - b);
+}
+
+/** Resolve true when host:port accepts a TCP connection within timeoutMs. */
+export function probeTcp(host: string, port: number, timeoutMs: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const sock = new Socket();
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      sock.destroy();
+      resolve(ok);
+    };
+    sock.setTimeout(timeoutMs, () => finish(false));
+    sock.once("connect", () => finish(true));
+    sock.once("error", () => finish(false));
+    sock.connect(port, host);
+  });
+}
+
+/**
+ * Run `adb -P <server> devices -l`. Listing a non-default server starts it if
+ * it is not running (that is how adb works); a failed run yields no devices.
+ */
+export function listAdbServer(adbBin: string, server: number): AdbServerListing {
+  const args = server === DEFAULT_ADB_SERVER ? ["devices", "-l"] : ["-P", String(server), "devices", "-l"];
+  const r = spawnSync(adbBin, args, { encoding: "utf-8", timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
+  if (r.status !== 0 || !r.stdout) return { server, devices: [] };
+  return { server, devices: parseAdbDevicesLong(r.stdout) };
+}
+
+/** Probe every missing device that has a configured port, in parallel. */
+export async function probeMissing(statuses: AdbExpectedDeviceStatus[], timeoutMs = 800): Promise<void> {
+  await Promise.all(statuses.map(async (s) => {
+    if (s.status !== "missing" || s.port === null) return;
+    s.reachable = await probeTcp(s.host, s.port, timeoutMs);
+  }));
+}

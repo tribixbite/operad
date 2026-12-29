@@ -223,6 +223,40 @@ connect_timeout_s = 30
 retry_interval_s = 600
 ```
 
+### `[[adb.device]]` — dedicated test devices
+
+A device that drops off Wi-Fi does not appear in `adb devices` as offline: it
+vanishes from the list. List the devices you expect to be attached, and the
+dashboard's ADB card shows a tile for each, with a device icon and its status,
+so a dropped one shows as down instead of just disappearing.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `name` | string | the host | Label on the tile. |
+| `host` | string | required | IP or hostname, matched against the host part of the adb serial (any port), or a full serial such as `emulator-5554`. |
+| `port` | number | none | adb port. Enables the tile's reconnect button (`adb connect host:port`) and the TCP probe that tells "adb detached" (port answers) from "unreachable". Leave it out for a rotating wireless-debugging port. |
+| `server` | number | `5037` | adb server the device is attached to (`adb -P <server>`). Listing a non-default server starts it if it is not running. |
+| `model` | string | none | adb model (e.g. `Pixel_8_Pro`). Narrows the match when two devices share a host. |
+| `icon` | string | from the model | `phone`, `phone-stylus`, `pixel`, `tablet` or `emulator`. Inferred: `Pixel*` → pixel, Samsung `SM_N*`/`SM_S9x8` → phone-stylus, `SM_P*`/`SM_T*`/`SM_X*` → tablet. |
+
+Tile states: **online** (green); **offline** or **unauthorized** (yellow: listed
+but unusable — reconnect, or accept the key prompt); **adb detached**,
+**unreachable** or **not connected** (red: no server lists it). The header
+shows `up/total`.
+
+```toml
+[[adb.device]]
+name = "Pixel 11 Pro"
+host = "192.168.0.168"
+port = 5555
+server = 5038
+
+[[adb.device]]
+name = "Tab S6 Lite"      # wireless-debugging port rotates: no port
+host = "192.168.0.28"
+server = 5038
+```
+
 ---
 
 ## `[telemetry_sink]` section

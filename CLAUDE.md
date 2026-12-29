@@ -53,6 +53,8 @@ src/
   timezone.ts             — Sets TZ from the device at startup (bun on Termux is UTC)
   agent-settings.ts       — Allow-listed Claude Code settings.json editor + transcript
                             retention report; Codex config.toml values (read-only)
+  adb-devices.ts          — `adb devices -l` parsing, [[adb.device]] matching across adb
+                            servers, TCP reachability probe, device-icon inference
   soft-restart.ts         — Detects an attached/orphaned session cgroup; framework soft
                             restart via `am hang --allow-restart` (Android)
   sqlite-readonly.ts      — Sync read-only SQLite for other tools' databases

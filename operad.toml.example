@@ -31,6 +31,15 @@ phantom_fix = true
 boot_delay_s = 15
 # soft_restart = true                 # stream: soft-restart Android so sessions survive Termux kills (restarts every app)
 
+# Dedicated test devices: the dashboard's ADB card shows each with an icon and
+# online / offline / down, so a phone that dropped off adb is visible at a glance.
+# [[adb.device]]
+# name = "Pixel 11 Pro"
+# host = "192.168.0.168"               # matched against the serial's IP, any port
+# port = 5555                          # optional: reconnect button + reachability probe
+# server = 5038                        # optional: adb -P server it lives on (default 5037)
+# icon = "pixel"                       # optional: phone | phone-stylus | pixel | tablet | emulator
+
 [battery]
 enabled = true
 low_threshold_pct = 10

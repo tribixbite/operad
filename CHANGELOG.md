@@ -4,6 +4,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added — test-device tiles on the dashboard's ADB card
+
+- `[[adb.device]]` lists dedicated test devices (host, optional port, adb
+  server, model, icon). The ADB card shows a tile per device with a device
+  icon (phone, S Pen phone, Pixel, tablet, emulator — inferred from the adb
+  model) and its state: online, offline/unauthorized, or down. A device no
+  server lists is probed over TCP to tell "adb detached" from "unreachable".
+  The header shows how many are up. Down tiles with a port get a reconnect
+  button (`POST /api/adb/reconnect/:name`).
+- `GET /api/adb` reads `adb devices -l`, so entries carry model and product,
+  and adds `expected` with each configured device's status.
+
+### Fixed
+
+- The ADB card's stale-device state used an undefined `--accent-amber`
+  colour and rendered uncoloured; it uses the theme's yellow.
+
 ## [0.6.0] - 2026-12-20
 
 ### Fixed — `operad doctor` on an npm install; status columns over ssh

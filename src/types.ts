@@ -149,6 +149,31 @@ export interface AdbConfig {
    * sessions. Restarts every app on the device (default false).
    */
   soft_restart: boolean;
+  /**
+   * Dedicated test devices (`[[adb.device]]`). The dashboard shows each one
+   * with its status, so a phone that dropped off adb shows as down instead of
+   * silently vanishing from `adb devices`.
+   */
+  devices: AdbExpectedDevice[];
+}
+
+/** Silhouette the dashboard draws for a device. */
+export type AdbDeviceIcon = "phone" | "phone-stylus" | "pixel" | "tablet" | "emulator";
+
+/** One `[[adb.device]]` entry. */
+export interface AdbExpectedDevice {
+  /** Label shown on the dashboard. */
+  name: string;
+  /** IP or hostname (matched against the serial's host part), or a full serial. */
+  host: string;
+  /** adb port, for reconnect and the reachability probe. Omit for a rotating wireless-debugging port. */
+  port?: number;
+  /** adb server the device is attached to (`adb -P`); default 5037. */
+  server?: number;
+  /** adb model (e.g. "Pixel_8_Pro"): narrows the match when two devices share a host. */
+  model?: string;
+  /** Icon override; inferred from the model when unset. */
+  icon?: AdbDeviceIcon;
 }
 
 /** Boot recency configuration — controls which Claude sessions auto-start */

@@ -10,6 +10,7 @@ import type {
   TmxConfig,
   OrchestratorConfig,
   AdbConfig,
+  AdbExpectedDevice,
   BatteryConfig,
   BootConfig,
   TelemetrySinkConfig,
@@ -26,6 +27,7 @@ import { parseTomlAgents, type AgentConfig } from "./agents.js";
 import { getRuntime } from "./runtimes/index.js";
 import { detectPlatform } from "./platform/platform.js";
 import { parseTomlMinimal } from "./toml.js";
+import { ADB_DEVICE_ICONS } from "./adb-devices.js";
 
 /** Default config search paths from platform (operad primary, tmx/drey fallback for compat) */
 const CONFIG_PATHS = detectPlatform().configPaths();
@@ -143,6 +145,7 @@ function parseRawConfig(raw: Record<string, unknown>): TmxConfig {
     boot_delay_s: asNumber(adbRaw.boot_delay_s, "adb.boot_delay_s", 15),
     // Off by default: it restarts every app on the phone. See soft-restart.ts.
     soft_restart: asBool(adbRaw.soft_restart, "adb.soft_restart", false),
+    devices: parseAdbDevices(adbRaw.device),
   };
 
   // Battery section
@@ -412,6 +415,27 @@ function asStringArray(val: unknown, path: string, fallback: string[]): string[]
   if (val == null) return fallback;
   if (Array.isArray(val)) return val.map(String);
   throw new ConfigParseError(path, `expected array, got '${typeof val}'`);
+}
+
+/** Parse `[[adb.device]]` — the dedicated test devices the dashboard tracks. */
+function parseAdbDevices(val: unknown): AdbExpectedDevice[] {
+  if (val == null) return [];
+  if (!Array.isArray(val)) throw new ConfigParseError("adb.device", "expected [[adb.device]] tables");
+  return val.map((raw, i) => {
+    const d = (raw ?? {}) as Record<string, unknown>;
+    const path = `adb.device[${i}]`;
+    const host = asString(d.host, `${path}.host`, "").trim();
+    if (!host) throw new ConfigParseError(`${path}.host`, "required (IP, hostname or serial)");
+    const optNum = (v: unknown, key: string) => (v == null ? undefined : asNumber(v, `${path}.${key}`, 0));
+    return {
+      name: asString(d.name, `${path}.name`, host),
+      host,
+      port: optNum(d.port, "port"),
+      server: optNum(d.server, "server"),
+      model: d.model == null ? undefined : asString(d.model, `${path}.model`, ""),
+      icon: d.icon == null ? undefined : asEnum(d.icon, [...ADB_DEVICE_ICONS], `${path}.icon`, "phone"),
+    };
+  });
 }
 
 // -- Public API ---------------------------------------------------------------
