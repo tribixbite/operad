@@ -8,7 +8,7 @@
 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { TmxConfig, SessionConfig } from "./types.js";
+import type { TmxConfig, SessionConfig, RuntimeOverride } from "./types.js";
 import type { Registry } from "./registry.js";
 import { parseRecentProjects, findNamedSessions, deriveName, isValidName, nextSuffix } from "./registry.js";
 import type { StateManager } from "./state.js";
@@ -326,4 +326,30 @@ export function applyBootStopsAndAdoptions(
     log.info(`Boot: adopting already-running sessions recency would not start: ${adopted.join(", ")}`);
   }
   return { held, adopted };
+}
+
+/**
+ * Apply recorded agent switches (state.runtime_overrides) to TOML-declared
+ * sessions: a session the user had switched from Claude Code to Codex in its
+ * pane boots as Codex. An override only applies while the TOML still declares
+ * the type it was recorded against — an edited TOML `type` is the user's
+ * newer word. Returns the names of overrides that no longer apply (session
+ * gone or TOML changed) so the caller can drop them.
+ */
+export function applyRuntimeOverrides(
+  sessions: SessionConfig[],
+  overrides: Record<string, RuntimeOverride>,
+): string[] {
+  const stale: string[] = [];
+  for (const [name, o] of Object.entries(overrides)) {
+    const cfg = sessions.find((s) => s.name === name);
+    if (!cfg || cfg.type !== o.declared) {
+      stale.push(name);
+      continue;
+    }
+    cfg.type = o.type;
+    // A conversation id from TOML belongs to the declared runtime.
+    cfg.session_id = undefined;
+  }
+  return stale;
 }

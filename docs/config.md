@@ -154,6 +154,14 @@ OOM kill restarts it — see `boot.respect_manual_exit`. For sessions operad
 opened dynamically (registry-backed), the conversation an agy or Codex session
 is on is recorded while it runs, so a restart resumes that exact one.
 
+Quitting the agent in a session's pane and starting a different one (Codex →
+Claude Code, say) is noticed from the pane's process tree after two polls
+(~10 s); the dashboard shows the new agent and a restart or the next boot
+brings it back. A registry-backed session records the switch in the registry.
+A `[[session]]` declared here keeps its TOML untouched: the switch is stored in
+`state.json` (`runtime_overrides`) against the declared `type` and applied at
+boot, until the pane runs the declared agent again or you edit `type`.
+
 **Environment.** `OPERAD_TMUX_SOCKET=<name>` points every tmux call at a
 separate server (`tmux -L <name>`) — for running a second instance, or tests,
 without touching your sessions. `TZ`, when unset, is taken from the device on

@@ -164,10 +164,10 @@ export class MonitoringEngine {
    * as Claude Code — same name, same directory, wrong tool, and the previous
    * conversation unreachable from it.
    *
-   * A type declared in TOML is left alone: that is an explicit statement by
-   * the user about what the session is, and discovery does not get to
-   * overrule it. Only registry-backed (dynamically opened or discovered)
-   * sessions are reconciled.
+   * A TOML-declared session is reconciled too (the ⭐ sessions are usually
+   * TOML ones): the TOML file is not rewritten; the switch goes to
+   * state.runtime_overrides with the TOML type it overrides, and boot applies
+   * it (applyRuntimeOverrides). Switching back to the TOML type clears it.
    */
   /** @internal — called once per poll per running session; exposed for tests. */
   reconcileSessionRuntime(
@@ -176,17 +176,14 @@ export class MonitoringEngine {
     snapshot: ProcessSnapshot,
   ): void {
     const entry = this.ctx.registry.find(session.name);
-    if (!entry) {
-      this.pendingRuntime.delete(session.name);
-      this.pinner.forget(session.name);
-      return; // TOML-declared — the user said what this is.
-    }
 
     const detected = detectRuntimeForPane(panePid, snapshot);
     if (detected === session.type) {
-      // Running what it should be: keep its conversation id current.
+      // Running what it should be: keep its conversation id current
+      // (registry sessions only; TOML ones have nowhere durable to put it).
       this.pendingRuntime.delete(session.name);
-      this.pinConversation(session, entry);
+      if (entry) this.pinConversation(session, entry);
+      else this.pinner.forget(session.name);
       return;
     }
     // Not running its own agent this poll (a shell, or another tool that has
@@ -209,12 +206,18 @@ export class MonitoringEngine {
 
     const previous = session.type;
     session.type = detected;
-    entry.type = detected;
     // A conversation id belongs to the runtime that issued it; carrying a
     // Claude UUID into `agy --conversation` would resume nothing.
-    entry.session_id = undefined;
     session.session_id = undefined;
-    this.ctx.registry.flush();
+    if (entry) {
+      entry.type = detected;
+      entry.session_id = undefined;
+      this.ctx.registry.flush();
+    } else {
+      const declared = this.ctx.state.getRuntimeOverrides()[session.name]?.declared ?? previous;
+      if (detected === declared) this.ctx.state.clearRuntimeOverride(session.name);
+      else this.ctx.state.setRuntimeOverride(session.name, detected, declared);
+    }
     this.ctx.log.info(
       `Session '${session.name}' is running ${detected}, not ${previous} — ` +
       `recorded so a restart brings ${detected} back`,
@@ -315,7 +318,12 @@ export class MonitoringEngine {
       // operad started in tmux — a bare/adopted process has no pane shell to
       // look under, and a service has no runtime to get wrong.
       if (getRuntime(session.type) && !session.bare && adoptedPid === undefined) {
-        if (procSnapshot === null) procSnapshot = snapshotProcesses();
+        // readProcessEnvVar lets bun-packaged agents (Claude Code on Termux
+        // runs as `bun-termux …`) be recognised by their embedded binary.
+        if (procSnapshot === null) {
+          const platform = detectPlatform();
+          procSnapshot = snapshotProcesses((pid, name) => platform.readProcessEnvVar(pid, name));
+        }
         // The session's agent runs in its first pane (the one operad opened);
         // other windows are the user's own shells.
         this.reconcileSessionRuntime(session, pids[0], procSnapshot);

@@ -16,6 +16,15 @@
  * Matching is on process command lines, which is the one place the answer is
  * unambiguous: pane titles lag, `pane_current_command` reports `node` for
  * anything node-based, and a TUI's own output is a moving target.
+ *
+ * One exception: an agent shipped as a bun single-file executable and started
+ * through a bun runner. On Termux, Claude Code runs as
+ * `…/.bun/bin/bun-termux --dangerously-skip-permissions` — no "claude" in
+ * the command line at all; the real binary is only in the process's
+ * BUN_BINARY_PATH. For bun launchers the snapshot therefore also records that
+ * path (resolveEmbeddedBinaries), and detection reads the agent from its file
+ * name. The variable is set by the agent's launcher for the agent itself; the
+ * bun wrapper unsets it, so bun tools the agent spawns do not carry it.
  */
 
 import { spawnSync } from "node:child_process";
@@ -41,6 +50,49 @@ const RUNTIME_SIGNATURES: ReadonlyArray<{ runtime: SessionType; pattern: RegExp 
 export interface ProcessSnapshot {
   argsByPid: Map<number, string>;
   childrenByPid: Map<number, number[]>;
+  /**
+   * For bun-launched processes: the single-file executable bun is running
+   * (BUN_BINARY_PATH). Filled by resolveEmbeddedBinaries; absent otherwise.
+   */
+  binaryByPid?: Map<number, string>;
+}
+
+/** Reads one environment variable of a process; null when unknown. */
+export type ProcessEnvReader = (pid: number, name: string) => string | null;
+
+/** argv[0] of a bun runner (`bun`, `bun-termux`), with or without a directory. */
+const BUN_LAUNCHER = /^(?:\S*\/)?bun(?:-termux)?(?:\s|$)/;
+
+/** Whether a command line is a bun runner, judged by argv[0] alone. */
+export function isBunLauncher(args: string): boolean {
+  return BUN_LAUNCHER.test(args);
+}
+
+/**
+ * Agent a single-file executable belongs to, from its file name:
+ * `claude`, `claude-binary`, `claude-2.1.358`, `opencode-linux-arm64` …
+ * The name must start with the agent's and then end or continue with
+ * `-`, `.` or `_`, so `claudex` or a directory called `.claude` do not count.
+ */
+export function detectRuntimeFromBinaryPath(path: string): SessionType | null {
+  const base = path.slice(path.lastIndexOf("/") + 1);
+  const m = /^(claude|codex|opencode|agy|antigravity)(?:[-._]|$)/.exec(base);
+  if (!m) return null;
+  return m[1] === "antigravity" ? "agy" : (m[1] as SessionType);
+}
+
+/**
+ * Record BUN_BINARY_PATH for every bun launcher whose command line names no
+ * agent. One environ read per bun process, not per process in the table.
+ */
+export function resolveEmbeddedBinaries(snapshot: ProcessSnapshot, readEnv: ProcessEnvReader): void {
+  const binaries = snapshot.binaryByPid ?? new Map<number, string>();
+  for (const [pid, args] of snapshot.argsByPid) {
+    if (!isBunLauncher(args) || detectRuntimeFromArgs(args)) continue;
+    const path = readEnv(pid, "BUN_BINARY_PATH");
+    if (path) binaries.set(pid, path);
+  }
+  snapshot.binaryByPid = binaries;
 }
 
 /** How deep below the pane's shell to look for an agent process. */
@@ -104,7 +156,9 @@ export function detectRuntimeForPane(
     for (const pid of frontier) {
       if (seen.has(pid)) continue;
       seen.add(pid);
-      const runtime = detectRuntimeFromArgs(snapshot.argsByPid.get(pid) ?? "");
+      const binary = snapshot.binaryByPid?.get(pid);
+      const runtime = detectRuntimeFromArgs(snapshot.argsByPid.get(pid) ?? "")
+        ?? (binary ? detectRuntimeFromBinaryPath(binary) : null);
       if (runtime) return runtime;
       next.push(...(snapshot.childrenByPid.get(pid) ?? []));
     }
@@ -122,8 +176,11 @@ export function detectRuntimeForPane(
  * this keeps runtime detection from multiplying that cost. Returns an empty
  * snapshot when `ps` is unavailable, which callers read as "don't know" and
  * leave the configured runtime alone.
+ *
+ * With `readEnv`, bun launchers also get their embedded binary resolved
+ * (see resolveEmbeddedBinaries), so bun-packaged agents are recognised.
  */
-export function snapshotProcesses(): ProcessSnapshot {
+export function snapshotProcesses(readEnv?: ProcessEnvReader): ProcessSnapshot {
   try {
     const result = spawnSync("ps", ["-eo", "pid,ppid,args"], {
       encoding: "utf-8",
@@ -133,7 +190,9 @@ export function snapshotProcesses(): ProcessSnapshot {
     if (result.status !== 0 || !result.stdout) {
       return { argsByPid: new Map(), childrenByPid: new Map() };
     }
-    return parseProcessSnapshot(result.stdout);
+    const snapshot = parseProcessSnapshot(result.stdout);
+    if (readEnv) resolveEmbeddedBinaries(snapshot, readEnv);
+    return snapshot;
   } catch {
     return { argsByPid: new Map(), childrenByPid: new Map() };
   }

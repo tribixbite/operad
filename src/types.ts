@@ -381,6 +381,14 @@ export interface TmxConfig {
 // -- Runtime state (persisted to JSON) ----------------------------------------
 
 /** Per-session runtime state */
+/** A recorded agent switch for a TOML-declared session (see TmxState.runtime_overrides). */
+export interface RuntimeOverride {
+  /** Agent running in the pane. */
+  type: SessionType;
+  /** TOML `type` when the switch was recorded. */
+  declared: SessionType;
+}
+
 export interface SessionState {
   name: string;
   status: SessionStatus;
@@ -575,6 +583,14 @@ export interface TmxState {
    * override (use the resolved default).
    */
   autostart_overrides?: Record<string, boolean>;
+  /**
+   * Agent a TOML-declared session was last seen running when it differs
+   * from the TOML `type` (the user quit one agent in the pane and started
+   * another), keyed by session name. `declared` is the TOML type at the time,
+   * so an override is dropped once the user edits the TOML type. Applied over
+   * the TOML type at boot. Registry sessions record a switch in the registry.
+   */
+  runtime_overrides?: Record<string, RuntimeOverride>;
   /**
    * Projects the user has deliberately closed, keyed by absolute project
    * path, valued with the ISO time of the close.

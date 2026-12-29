@@ -180,6 +180,30 @@ export function readProcCwd(pid: number): string | null {
 }
 
 /**
+ * One variable from a NUL-separated environ block (/proc/PID/environ).
+ * Returns null when the variable is absent, "" when it is set but empty.
+ */
+export function parseEnvironVar(environ: string, name: string): string | null {
+  const prefix = `${name}=`;
+  for (const entry of environ.split("\0")) {
+    if (entry.startsWith(prefix)) return entry.slice(prefix.length);
+  }
+  return null;
+}
+
+/**
+ * Read one environment variable of a process from /proc/PID/environ (the
+ * environment it was exec'd with). Null when unreadable (another uid, gone).
+ */
+export function readProcEnvVar(pid: number, name: string): string | null {
+  try {
+    return parseEnvironVar(readFileSync(`/proc/${pid}/environ`, "utf-8"), name);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Walk the ancestor chain of a PID using /proc/PID/stat (ppid)
  * and /proc/PID/comm. Returns true if any ancestor's comm matches.
  * Stops after maxDepth hops or at PID 1.

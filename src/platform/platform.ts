@@ -68,6 +68,13 @@ export interface Platform {
   readProcessCwd(pid: number): string | null;
 
   /**
+   * Read one variable from the environment a process was started with.
+   * Null when unsupported or unreadable. Used to identify agents that run as
+   * a bun single-file executable (see runtimes/detect.ts).
+   */
+  readProcessEnvVar(pid: number, name: string): string | null;
+
+  /**
    * Walk ancestor chain to check if any parent has the given comm name.
    * Used by session.ts to detect if a PID is inside tmux.
    */

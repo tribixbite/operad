@@ -212,6 +212,11 @@ export class DarwinPlatform implements Platform {
     }
   }
 
+  /** No /proc; `ps eww` would expose every process environment, so this is not attempted. */
+  readProcessEnvVar(_pid: number, _name: string): string | null {
+    return null;
+  }
+
   /**
    * Read process working directory via lsof.
    * `lsof -a -p PID -d cwd -Fn` outputs "p<pid>\nn<path>" lines.

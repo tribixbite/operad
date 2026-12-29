@@ -139,6 +139,11 @@ export class WindowsPlatform implements Platform {
     }
   }
 
+  /** Not available on Windows. */
+  readProcessEnvVar(_pid: number, _name: string): string | null {
+    return null;
+  }
+
   /**
    * Read the cwd of a process.
    * Not available without /proc on Windows — returns null.

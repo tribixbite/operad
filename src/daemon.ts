@@ -104,7 +104,7 @@ import { RestHandler } from "./rest-handler.js";
 import { AndroidEngine } from "./android-engine.js";
 import { MonitoringEngine } from "./monitoring-engine.js";
 import { SessionCommands } from "./session-commands.js";
-import { resolveSessionName, resolveSessionPath as resolveSessionPathFn, resolveBootSessions, applyBootStopsAndAdoptions } from "./session-resolver.js";
+import { resolveSessionName, resolveSessionPath as resolveSessionPathFn, resolveBootSessions, applyBootStopsAndAdoptions, applyRuntimeOverrides } from "./session-resolver.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 
 /** Pattern indicating Claude Code is actively processing (not waiting for input).
@@ -1538,6 +1538,7 @@ export class Daemon {
       const cfg = this.config.sessions.find((s) => s.name === name);
       if (cfg) cfg.enabled = enabled;
     }
+    this.applyRecordedRuntimes();
     // Then: explicit user stops hold, and sessions already live in tmux are
     // adopted whatever recency or a pin said.
     applyBootStopsAndAdoptions(
@@ -1546,6 +1547,15 @@ export class Daemon {
       (s) => !s.bare && sessionExists(s.name),
       this.log,
     );
+  }
+
+  /**
+   * Boot TOML sessions as the agent the user last switched them to (see
+   * applyRuntimeOverrides); drop overrides the TOML has since superseded.
+   */
+  private applyRecordedRuntimes(): void {
+    const stale = applyRuntimeOverrides(this.config.sessions, this.state.getRuntimeOverrides());
+    for (const name of stale) this.state.clearRuntimeOverride(name);
   }
 
   // -- Dashboard HTTP server ---------------------------------------------------
@@ -1981,6 +1991,7 @@ export class Daemon {
       this.log.info("Received SIGHUP, reloading config...");
       try {
         this.config = loadConfig();
+        this.applyRecordedRuntimes();
         this.state.initFromConfig(this.config.sessions);
         this.budget.setBudget(this.config.orchestrator.process_budget);
         this.memory.setThresholds(

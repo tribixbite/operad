@@ -21,6 +21,8 @@ import { makeFakeContext, silentLog, type FakeContext } from "./helpers/fake-con
 import type { AndroidEngine } from "../android-engine.js";
 import { ConversationPinner } from "../conversation-pin.js";
 import { parseProcessSnapshot } from "../runtimes/detect.js";
+import { applyRuntimeOverrides } from "../session-resolver.js";
+import type { SessionType } from "../types.js";
 import { detectPlatform } from "../platform/platform.js";
 
 let fc: FakeContext;
@@ -305,5 +307,75 @@ describe("MonitoringEngine — conversation pinning", () => {
     // conversation must never be recorded against an agy session.
     eng.reconcileSessionRuntime(session, 200, paneRunning("codex"));
     expect(fc.ctx.registry.find("ag")?.session_id).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Runtime switches — the user quits one agent in a session's pane and starts
+// another. Registry sessions record it in the registry; TOML-declared ones in
+// state.runtime_overrides, applied over the TOML type at boot.
+// ---------------------------------------------------------------------------
+
+describe("MonitoringEngine — runtime switches", () => {
+  const paneRunning = (args: string) =>
+    parseProcessSnapshot(["  PID  PPID ARGS", "  200   100 -bash", `  300   200 ${args}`].join("\n"));
+  const atShell = parseProcessSnapshot(["  PID  PPID ARGS", "  200   100 -bash"].join("\n"));
+
+  function engine(): MonitoringEngine {
+    const log = silentLog();
+    return new MonitoringEngine(
+      fc.ctx, new MemoryMonitor(log), new ActivityDetector(log), new BatteryMonitor(log), fakeAndroidEngine(),
+      { pinner: new ConversationPinner(() => 1_000_000, 0), runtimeFor: () => ({ latestConversationId: () => null }) },
+    );
+  }
+
+  test("registry session: codex → (shell) → claude is adopted after two polls", async () => {
+    fc = await makeFakeContext();
+    fc.ctx.registry.add({ name: "op", path: "/p", priority: 10, auto_go: false, type: "codex", session_id: "codex-conv" });
+    const session = { ...fc.ctx.config.sessions[0], name: "op", path: "/p", type: "codex" as SessionType, session_id: "codex-conv" as string | undefined };
+    eng = engine();
+    eng.reconcileSessionRuntime(session, 200, atShell);
+    eng.reconcileSessionRuntime(session, 200, paneRunning("claude --continue"));
+    expect(session.type).toBe("codex");
+    eng.reconcileSessionRuntime(session, 200, paneRunning("claude --continue"));
+    expect(session.type).toBe("claude");
+    expect(fc.ctx.registry.find("op")?.type).toBe("claude");
+    expect(fc.ctx.registry.find("op")?.session_id).toBeUndefined();
+  });
+
+  test("TOML session: a switch is recorded as a runtime override with the declared type", async () => {
+    fc = await makeFakeContext();
+    const session = { ...fc.ctx.config.sessions[0], name: "toml-a", path: "/p", type: "claude" as SessionType, session_id: "claude-conv" as string | undefined };
+    eng = engine();
+    eng.reconcileSessionRuntime(session, 200, paneRunning("codex"));
+    eng.reconcileSessionRuntime(session, 200, paneRunning("codex"));
+    expect(session.type).toBe("codex");
+    expect(session.session_id).toBeUndefined();
+    expect(fc.ctx.state.getRuntimeOverrides()["toml-a"]).toEqual({ type: "codex", declared: "claude" });
+  });
+
+  test("TOML session: switching back to the declared type clears the override", async () => {
+    fc = await makeFakeContext();
+    const session = { ...fc.ctx.config.sessions[0], name: "toml-b", path: "/p", type: "claude" as SessionType };
+    eng = engine();
+    for (const args of ["agy", "agy", "claude", "claude"]) eng.reconcileSessionRuntime(session, 200, paneRunning(args));
+    expect(session.type).toBe("claude");
+    expect(fc.ctx.state.getRuntimeOverrides()["toml-b"]).toBeUndefined();
+  });
+});
+
+describe("applyRuntimeOverrides", () => {
+  test("applies an override whose declared type still matches the TOML", () => {
+    const sessions = [
+      { name: "a", type: "claude" }, { name: "b", type: "codex" }, { name: "c", type: "claude" },
+    ] as Array<{ name: string; type: "claude" | "codex" | "agy" }>;
+    const stale = applyRuntimeOverrides(sessions as never, {
+      a: { type: "codex", declared: "claude" },
+      // TOML for b was edited from claude to codex since: the user's edit wins.
+      b: { type: "agy", declared: "claude" },
+      gone: { type: "agy", declared: "claude" },
+    });
+    expect(sessions.map((s) => s.type)).toEqual(["codex", "codex", "claude"]);
+    expect(stale.sort()).toEqual(["b", "gone"]);
   });
 });

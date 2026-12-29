@@ -18,6 +18,7 @@ import {
   buildProcTree,
   isProcAlive,
   readProcCwd,
+  readProcEnvVar,
   hasProcAncestorComm,
   resolveLocalIpViaRoute,
 } from "./common.js";
@@ -61,6 +62,11 @@ export class LinuxPlatform implements Platform {
   readProcessCwd(pid: number): string | null {
     return readProcCwd(pid);
   }
+  /** One variable from /proc/PID/environ */
+  readProcessEnvVar(pid: number, name: string): string | null {
+    return readProcEnvVar(pid, name);
+  }
+
 
   /** Walk ancestor chain to check if any parent has the given comm name */
   hasAncestorComm(pid: number, comm: string, maxDepth?: number): boolean {

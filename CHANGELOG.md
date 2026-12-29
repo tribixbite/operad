@@ -4,6 +4,19 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed — agent switches inside a session went unnoticed
+
+- Claude Code on Termux runs as `bun-termux --dangerously-skip-permissions`
+  with no "claude" in its command line, so pane detection saw no agent in any
+  Claude pane: a session switched from Codex or agy to Claude Code kept its old
+  type on the dashboard and would have restarted as the old agent. Bun
+  launchers are now identified by their embedded binary (`BUN_BINARY_PATH`,
+  read from `/proc/<pid>/environ`; new `Platform.readProcessEnvVar`).
+- `[[session]]`s declared in TOML (usually the ⭐ ones) are reconciled too: a
+  switch is kept in `state.json` `runtime_overrides` with the TOML type it
+  overrides and applied at boot; it lapses when the pane runs the declared
+  agent again or the TOML `type` changes.
+
 ### Added — test-device tiles on the dashboard's ADB card
 
 - `[[adb.device]]` lists dedicated test devices (host, optional port, adb
@@ -294,7 +307,8 @@ shell. Three further pieces:
   switch is now noticed from the pane's process tree — one `ps` snapshot per
   poll for the whole machine — and recorded after two consecutive
   observations, so a restart brings back what was there. A type declared in
-  TOML is left alone; only registry-backed sessions are reconciled.
+  TOML is left alone; only registry-backed sessions are reconciled (changed
+  since: see Unreleased).
 
 ### Fixed — the cost chart read $0.00 for every current model
 

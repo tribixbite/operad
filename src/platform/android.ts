@@ -24,6 +24,7 @@ import {
   buildProcTree,
   isProcAlive,
   readProcCwd,
+  readProcEnvVar,
   hasProcAncestorComm,
   resolveLocalIpViaRoute,
 } from "./common.js";
@@ -481,6 +482,11 @@ export class AndroidPlatform implements Platform {
   readProcessCwd(pid: number): string | null {
     return readProcCwd(pid);
   }
+  /** One variable from /proc/PID/environ */
+  readProcessEnvVar(pid: number, name: string): string | null {
+    return readProcEnvVar(pid, name);
+  }
+
 
   hasAncestorComm(pid: number, comm: string, maxDepth?: number): boolean {
     return hasProcAncestorComm(pid, comm, maxDepth);

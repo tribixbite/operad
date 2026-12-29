@@ -21,8 +21,12 @@ import { isSafeConversationId } from "../runtimes/runtime.js";
 import {
   detectRuntimeFromArgs,
   detectRuntimeForPane,
+  detectRuntimeFromBinaryPath,
+  isBunLauncher,
   parseProcessSnapshot,
+  resolveEmbeddedBinaries,
 } from "../runtimes/detect.js";
+import { parseEnvironVar } from "../platform/common.js";
 
 /**
  * Create a throwaway Claude conversation JSONL so the claude adapter's
@@ -384,5 +388,62 @@ describe("parseProcessSnapshot / detectRuntimeForPane", () => {
       "  200   300 -bash",
     ].join("\n"));
     expect(detectRuntimeForPane(200, snap)).toBeNull();
+  });
+});
+
+// Claude Code on Termux runs as a bun single-file executable launched by the
+// bun-termux runner: `ps` shows `/…/.bun/bin/bun-termux --dangerously-skip-permissions`
+// with no "claude" anywhere, and the real binary is only in the process's
+// BUN_BINARY_PATH. Detection missed every such pane, so a switch from Codex to
+// Claude Code in a session was never recorded.
+describe("bun single-file agents (Claude Code on Termux)", () => {
+  const BUN_PS = [
+    "  PID  PPID ARGS",
+    "  200   100 /data/data/com.termux/files/usr/bin/bash -l",
+    "  300   200 /data/data/com.termux/files/home/.bun/bin/bun-termux --dangerously-skip-permissions",
+    "  400   300 /data/data/com.termux/files/home/.bun/bin/bun-termux --config=/x/bunfig.toml /x/kitesurf-mcp/src/serve.ts",
+  ].join("\n");
+  const CLAUDE_BIN = "/data/data/com.termux/files/home/.claude/binaries/claude-2.1.358/claude-binary";
+
+  test("isBunLauncher matches bun and bun-termux as argv[0] only", () => {
+    expect(isBunLauncher("/h/.bun/bin/bun-termux --dangerously-skip-permissions")).toBe(true);
+    expect(isBunLauncher("bun run dev")).toBe(true);
+    expect(isBunLauncher("/usr/bin/node bun-termux")).toBe(false);
+    expect(isBunLauncher("bunx tsc")).toBe(false);
+  });
+
+  test("detectRuntimeFromBinaryPath reads the agent from the binary's file name", () => {
+    expect(detectRuntimeFromBinaryPath(CLAUDE_BIN)).toBe("claude");
+    expect(detectRuntimeFromBinaryPath("/opt/claude")).toBe("claude");
+    expect(detectRuntimeFromBinaryPath("/opt/opencode-linux-arm64")).toBe("opencode");
+    expect(detectRuntimeFromBinaryPath("/h/.bun/bin/bun")).toBeNull();
+    expect(detectRuntimeFromBinaryPath("/h/claudex/tool")).toBeNull();
+  });
+
+  test("resolveEmbeddedBinaries reads BUN_BINARY_PATH only for bun launchers", () => {
+    const snap = parseProcessSnapshot(BUN_PS);
+    const asked: number[] = [];
+    resolveEmbeddedBinaries(snap, (pid, name) => {
+      asked.push(pid);
+      expect(name).toBe("BUN_BINARY_PATH");
+      return pid === 300 ? CLAUDE_BIN : null;
+    });
+    expect(asked.sort()).toEqual([300, 400]);
+    expect(snap.binaryByPid?.get(300)).toBe(CLAUDE_BIN);
+    expect(snap.binaryByPid?.has(400)).toBe(false);
+  });
+
+  test("a pane running Claude Code under bun-termux is detected as claude", () => {
+    const snap = parseProcessSnapshot(BUN_PS);
+    expect(detectRuntimeForPane(200, snap)).toBeNull(); // args alone can't tell
+    resolveEmbeddedBinaries(snap, (pid) => (pid === 300 ? CLAUDE_BIN : null));
+    expect(detectRuntimeForPane(200, snap)).toBe("claude");
+  });
+
+  test("parseEnvironVar reads one variable from a NUL-separated environ", () => {
+    const env = `A=1\0BUN_BINARY_PATH=${CLAUDE_BIN}\0X_BUN_BINARY_PATH=no\0EMPTY=\0`;
+    expect(parseEnvironVar(env, "BUN_BINARY_PATH")).toBe(CLAUDE_BIN);
+    expect(parseEnvironVar(env, "EMPTY")).toBe("");
+    expect(parseEnvironVar(env, "MISSING")).toBeNull();
   });
 });

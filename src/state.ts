@@ -7,7 +7,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { SessionState, SessionStatus, SystemMemorySnapshot, BatterySnapshot, TmxState, SessionConfig } from "./types.js";
+import type { SessionState, SessionStatus, SystemMemorySnapshot, BatterySnapshot, TmxState, SessionConfig, RuntimeOverride, SessionType } from "./types.js";
 import { VALID_TRANSITIONS } from "./types.js";
 import type { Logger } from "./log.js";
 
@@ -387,6 +387,30 @@ export class StateManager {
   clearAutostartOverride(name: string): void {
     if (this.state.autostart_overrides && name in this.state.autostart_overrides) {
       delete this.state.autostart_overrides[name];
+      this.persist();
+    }
+  }
+
+  // -- Runtime overrides -----------------------------------------------------
+
+  /** Recorded agent switches of TOML-declared sessions (name → override). */
+  getRuntimeOverrides(): Record<string, RuntimeOverride> {
+    return this.state.runtime_overrides ?? {};
+  }
+
+  /** Record that a TOML-declared session now runs `type` instead of `declared`. */
+  setRuntimeOverride(name: string, type: SessionType, declared: SessionType): void {
+    if (!this.state.runtime_overrides) this.state.runtime_overrides = {};
+    const cur = this.state.runtime_overrides[name];
+    if (cur && cur.type === type && cur.declared === declared) return;
+    this.state.runtime_overrides[name] = { type, declared };
+    this.persist();
+  }
+
+  /** Drop a session's runtime override (back on its TOML type, or the TOML changed). */
+  clearRuntimeOverride(name: string): void {
+    if (this.state.runtime_overrides && name in this.state.runtime_overrides) {
+      delete this.state.runtime_overrides[name];
       this.persist();
     }
   }
