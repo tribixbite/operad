@@ -179,11 +179,9 @@ export class MonitoringEngine {
 
     const detected = detectRuntimeForPane(panePid, snapshot);
     if (detected === session.type) {
-      // Running what it should be: keep its conversation id current
-      // (registry sessions only; TOML ones have nowhere durable to put it).
+      // Running what it should be: keep its conversation id current.
       this.pendingRuntime.delete(session.name);
-      if (entry) this.pinConversation(session, entry);
-      else this.pinner.forget(session.name);
+      this.pinConversation(session, entry);
       return;
     }
     // Not running its own agent this poll (a shell, or another tool that has
@@ -214,6 +212,8 @@ export class MonitoringEngine {
       entry.session_id = undefined;
       this.ctx.registry.flush();
     } else {
+      // The pinned conversation belonged to the previous agent.
+      this.ctx.state.clearConversationPin(session.name);
       const declared = this.ctx.state.getRuntimeOverrides()[session.name]?.declared ?? previous;
       if (detected === declared) this.ctx.state.clearRuntimeOverride(session.name);
       else this.ctx.state.setRuntimeOverride(session.name, detected, declared);
@@ -226,17 +226,22 @@ export class MonitoringEngine {
   }
 
   /**
-   * Record which conversation a registry-backed session's agent is on, for
-   * runtimes that can say (see conversation-pin.ts). Written to the registry
-   * — the durable record a boot restores from — and to the live config, so
-   * an auto-restart within this daemon run resumes it too.
+   * Record which conversation a session's agent is on, for runtimes that
+   * can say (see conversation-pin.ts). Written where a boot restores it
+   * from — the registry entry for a session the daemon opened, or
+   * state.conversation_pins for a TOML-declared one — and to the live
+   * config, so an auto-restart within this daemon run resumes it too.
    */
-  private pinConversation(session: SessionConfig, entry: { session_id?: string }): void {
-    const id = this.pinner.observe(session.name, this.runtimeFor(session.type), session.path, entry.session_id);
+  private pinConversation(session: SessionConfig, entry: { session_id?: string } | undefined): void {
+    const id = this.pinner.observe(session.name, this.runtimeFor(session.type), session.path, session.session_id);
     if (id === null) return;
-    entry.session_id = id;
     session.session_id = id;
-    this.ctx.registry.flush();
+    if (entry) {
+      entry.session_id = id;
+      this.ctx.registry.flush();
+    } else {
+      this.ctx.state.setConversationPin(session.name, session.type, id);
+    }
     this.ctx.log.debug(`Session '${session.name}' is on ${session.type} conversation ${id}`, { session: session.name });
   }
 

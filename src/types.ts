@@ -150,6 +150,12 @@ export interface AdbConfig {
    */
   soft_restart: boolean;
   /**
+   * Seconds between checks that reattach a `[[adb.device]]` which dropped
+   * off its configured adb server (see adb-reconnect.ts). 0 turns it off
+   * (default 120).
+   */
+  device_reconnect_s: number;
+  /**
    * Dedicated test devices (`[[adb.device]]`). The dashboard shows each one
    * with its status, so a phone that dropped off adb shows as down instead of
    * silently vanishing from `adb devices`.
@@ -380,7 +386,6 @@ export interface TmxConfig {
 
 // -- Runtime state (persisted to JSON) ----------------------------------------
 
-/** Per-session runtime state */
 /** A recorded agent switch for a TOML-declared session (see TmxState.runtime_overrides). */
 export interface RuntimeOverride {
   /** Agent running in the pane. */
@@ -388,6 +393,16 @@ export interface RuntimeOverride {
   /** TOML `type` when the switch was recorded. */
   declared: SessionType;
 }
+
+/** The conversation a TOML-declared session's agent was last on (see TmxState.conversation_pins). */
+export interface ConversationPin {
+  /** Runtime that issued the id; a pin is only used for a session of this type. */
+  type: SessionType;
+  /** Conversation id, passed to the runtime's resume flag. */
+  id: string;
+}
+
+/** Per-session runtime state */
 
 export interface SessionState {
   name: string;
@@ -591,6 +606,12 @@ export interface TmxState {
    * the TOML type at boot. Registry sessions record a switch in the registry.
    */
   runtime_overrides?: Record<string, RuntimeOverride>;
+  /**
+   * Conversation each TOML-declared agy/Codex session was last seen on,
+   * keyed by session name, so a restart or boot resumes it. Registry
+   * sessions keep theirs in the registry entry's `session_id`.
+   */
+  conversation_pins?: Record<string, ConversationPin>;
   /**
    * Projects the user has deliberately closed, keyed by absolute project
    * path, valued with the ISO time of the close.

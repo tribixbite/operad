@@ -104,7 +104,8 @@ import { RestHandler } from "./rest-handler.js";
 import { AndroidEngine } from "./android-engine.js";
 import { MonitoringEngine } from "./monitoring-engine.js";
 import { SessionCommands } from "./session-commands.js";
-import { resolveSessionName, resolveSessionPath as resolveSessionPathFn, resolveBootSessions, applyBootStopsAndAdoptions, applyRuntimeOverrides } from "./session-resolver.js";
+import { AdbAutoReconnect } from "./adb-reconnect.js";
+import { resolveSessionName, resolveSessionPath as resolveSessionPathFn, resolveBootSessions, applyBootStopsAndAdoptions, applyRuntimeOverrides, applyConversationPins, mergeReloadedSessions } from "./session-resolver.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 
 /** Pattern indicating Claude Code is actively processing (not waiting for input).
@@ -236,6 +237,14 @@ export class Daemon {
   private cognitiveTimer: ReturnType<typeof setInterval> | null = null;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
   private registryFlushTimer: ReturnType<typeof setInterval> | null = null;
+  /** Reattaches [[adb.device]] test devices (adb-reconnect.ts); reads config live. */
+  private adbReconnect = new AdbAutoReconnect({
+    adbBin: detectPlatform().resolveAdbPath() ?? "adb",
+    devices: () => (this.config.adb.enabled ? this.config.adb.devices ?? [] : []),
+    intervalMs: () => (this.config.adb.enabled ? this.config.adb.device_reconnect_s * 1000 : 0),
+    log: { info: (m, e) => this.log.info(m, e), debug: (m, e) => this.log.debug(m, e) },
+    onSharedServerChange: () => this.androidEngine.invalidateAdbSerial(),
+  });
   /** Pending auto-restart timers — tracked so shutdown() can cancel them */
   /**
    * Pending auto-restart timers, keyed by session name.
@@ -557,6 +566,9 @@ export class Daemon {
     // Start battery monitoring timer
     this.monitoringEngine.startBatteryTimer();
 
+    // Reattach [[adb.device]] test devices that dropped off their adb server
+    this.adbReconnect.start();
+
     // Periodically flush registry activity timestamps (every 5 min)
     // Prevents data loss if daemon is SIGKILL'd between updateActivity calls
     this.registryFlushTimer = setInterval(() => {
@@ -692,6 +704,7 @@ export class Daemon {
     }
     this.monitoringEngine.stopTimers();
     this.androidEngine.stopRetryTimer();
+    this.adbReconnect.stop();
     if (this.registryFlushTimer) {
       clearInterval(this.registryFlushTimer);
       this.registryFlushTimer = null;
@@ -1533,11 +1546,7 @@ export class Daemon {
     // daemon restarts. A pin only takes effect for sessions that exist in
     // the resolved config (pinning an ad-hoc session adds it to config via
     // cmdSetAutostart, so by the next boot it's present here).
-    const overrides = this.state.getAutostartOverrides();
-    for (const [name, enabled] of Object.entries(overrides)) {
-      const cfg = this.config.sessions.find((s) => s.name === name);
-      if (cfg) cfg.enabled = enabled;
-    }
+    this.applyAutostartOverrides();
     this.applyRecordedRuntimes();
     // Then: explicit user stops hold, and sessions already live in tmux are
     // adopted whatever recency or a pin said.
@@ -1556,6 +1565,18 @@ export class Daemon {
   private applyRecordedRuntimes(): void {
     const stale = applyRuntimeOverrides(this.config.sessions, this.state.getRuntimeOverrides());
     for (const name of stale) this.state.clearRuntimeOverride(name);
+    // Then the conversation each one was on (after the overrides: a pin
+    // belongs to the agent the session now runs).
+    const stalePins = applyConversationPins(this.config.sessions, this.state.getConversationPins());
+    for (const name of stalePins) this.state.clearConversationPin(name);
+  }
+
+  /** Apply the user's persisted ⭐ autostart pins over the resolved `enabled` flags. */
+  private applyAutostartOverrides(): void {
+    for (const [name, enabled] of Object.entries(this.state.getAutostartOverrides())) {
+      const cfg = this.config.sessions.find((s) => s.name === name);
+      if (cfg) cfg.enabled = enabled;
+    }
   }
 
   // -- Dashboard HTTP server ---------------------------------------------------
@@ -1990,7 +2011,13 @@ export class Daemon {
       // Reload config on SIGHUP
       this.log.info("Received SIGHUP, reloading config...");
       try {
+        const previous = this.config.sessions;
         this.config = loadConfig();
+        // loadConfig() reads only the TOML; bring back the sessions the
+        // daemon opened itself, then the user's ⭐ pins and recorded agent
+        // switches, as boot does.
+        mergeReloadedSessions(this.config.sessions, previous, this.registry.toSessionConfigs());
+        this.applyAutostartOverrides();
         this.applyRecordedRuntimes();
         this.state.initFromConfig(this.config.sessions);
         this.budget.setBudget(this.config.orchestrator.process_budget);
@@ -2000,6 +2027,8 @@ export class Daemon {
           this.config.orchestrator.memory_emergency_mb,
         );
         this.battery.setThreshold(this.config.battery.low_threshold_pct);
+        // Picks up a changed device_reconnect_s (0 stops it).
+        if (this.running) this.adbReconnect.start();
         this.log.info("Config reloaded successfully");
       } catch (err) {
         this.log.error(`Config reload failed: ${err}`);

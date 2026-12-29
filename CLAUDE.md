@@ -55,6 +55,8 @@ src/
                             retention report; Codex config.toml values (read-only)
   adb-devices.ts          — `adb devices -l` parsing, [[adb.device]] matching across adb
                             servers, TCP reachability probe, device-icon inference
+  adb-reconnect.ts        — Periodic reattach of [[adb.device]]s missing/offline on
+                            their configured server (probe first, per-device backoff)
   soft-restart.ts         — Detects an attached/orphaned session cgroup; framework soft
                             restart via `am hang --allow-restart` (Android)
   sqlite-readonly.ts      — Sync read-only SQLite for other tools' databases
@@ -179,4 +181,6 @@ tmx boot
 
 - Conventional commits (feat/fix/chore/ci/docs)
 - Sign with emdash + model version, no "Co-Authored-By: Claude"
-- Never push without explicit permission
+- **Pushing to `origin` is pre-approved** (user, 2026-12-29: "you can always push"): push after committing,
+  then verify CI (`gh run list` / poll `gh run view <id> --json status,conclusion`). Releases — tag, version bump,
+  `gh release create` (which publishes to npm) — still need an explicit request.

@@ -17,6 +17,25 @@ All notable changes to this project will be documented in this file.
   overrides and applied at boot; it lapses when the pane runs the declared
   agent again or the TOML `type` changes.
 
+### Fixed — config reload and resume gaps
+
+- `SIGHUP` reloaded only the TOML sessions: every session operad had opened
+  itself (registry-backed) dropped out of status, health checks and the
+  dashboard until the next boot while its tmux session kept running. The
+  reload now merges them back with their live autostart and conversation, and
+  reapplies ⭐ pins and recorded agent switches.
+- An agy or Codex conversation in a TOML-declared `[[session]]` was never
+  recorded, so a restart opened a new conversation. It is now kept in
+  `state.json` `conversation_pins` and resumed, while the session runs the
+  agent that issued it.
+
+### Added — automatic reconnect of test devices
+
+- Every `adb.device_reconnect_s` (default 120 s, 0 = off) the daemon
+  reattaches a `[[adb.device]]` that is missing or offline on its configured
+  adb server, after a TCP probe shows the phone answers. Failed connects back
+  off per device; unauthorized devices are left for the user.
+
 ### Added — test-device tiles on the dashboard's ADB card
 
 - `[[adb.device]]` lists dedicated test devices (host, optional port, adb

@@ -8,7 +8,7 @@
 
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import type { TmxConfig, SessionConfig, RuntimeOverride } from "./types.js";
+import type { TmxConfig, SessionConfig, RuntimeOverride, ConversationPin } from "./types.js";
 import type { Registry } from "./registry.js";
 import { parseRecentProjects, findNamedSessions, deriveName, isValidName, nextSuffix } from "./registry.js";
 import type { StateManager } from "./state.js";
@@ -352,4 +352,66 @@ export function applyRuntimeOverrides(
     cfg.session_id = undefined;
   }
   return stale;
+}
+
+/**
+ * Resume TOML-declared sessions on the conversation their agent was last
+ * seen on (state.conversation_pins, written by the monitoring poll for
+ * runtimes that can locate their conversations — agy, Codex).
+ *
+ * Call after applyRuntimeOverrides, so a session switched to Codex picks up
+ * its Codex pin. A pin applies only to a session currently of the pin's
+ * type: an id is meaningless to another runtime. Returns the names of pins
+ * that no longer apply (session gone, or now a different agent).
+ */
+export function applyConversationPins(
+  sessions: SessionConfig[],
+  pins: Record<string, ConversationPin>,
+): string[] {
+  const stale: string[] = [];
+  for (const [name, pin] of Object.entries(pins)) {
+    const cfg = sessions.find((s) => s.name === name);
+    if (!cfg || cfg.type !== pin.type) {
+      stale.push(name);
+      continue;
+    }
+    cfg.session_id = pin.id;
+  }
+  return stale;
+}
+
+/**
+ * Rebuild the session list after a config reload (SIGHUP).
+ *
+ * `loadConfig()` returns only the TOML sessions, but the daemon also runs
+ * sessions it opened itself (registry entries: auto-registered recent
+ * projects, `operad open`, the dashboard). Replacing the list with the
+ * TOML one made those vanish from status, health checks and the dashboard
+ * until the next boot, while their tmux sessions kept running.
+ *
+ * Adds each registry session the TOML does not declare (TOML wins a name
+ * clash, as at boot). For one the daemon already had, the live `enabled`
+ * and `session_id` are kept: boot resolved them from recency and pins,
+ * and a reload is not a reboot. Returns the names added.
+ */
+export function mergeReloadedSessions(
+  fresh: SessionConfig[],
+  previous: readonly SessionConfig[],
+  registrySessions: readonly SessionConfig[],
+): string[] {
+  const declared = new Set(fresh.map((s) => s.name));
+  const before = new Map(previous.map((s) => [s.name, s]));
+  const added: string[] = [];
+  for (const rc of registrySessions) {
+    if (declared.has(rc.name)) continue;
+    const prior = before.get(rc.name);
+    if (prior) {
+      rc.enabled = prior.enabled;
+      rc.session_id = prior.session_id;
+    }
+    fresh.push(rc);
+    declared.add(rc.name);
+    added.push(rc.name);
+  }
+  return added;
 }

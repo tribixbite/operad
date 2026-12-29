@@ -150,9 +150,11 @@ alive and started again if not.
 Agent sessions (the first four types) keep their dead panes after the shell
 exits and run that shell under a small exit recorder (records under
 `<state_dir>/exits/`), so a deliberate `exit` retires the session while an
-OOM kill restarts it — see `boot.respect_manual_exit`. For sessions operad
-opened dynamically (registry-backed), the conversation an agy or Codex session
-is on is recorded while it runs, so a restart resumes that exact one.
+OOM kill restarts it — see `boot.respect_manual_exit`. The conversation an agy
+or Codex session is on is recorded while it runs, so a restart resumes that
+exact one: in the registry for sessions operad opened itself, in `state.json`
+(`conversation_pins`) for a `[[session]]` declared here. A pin is used only
+while the session runs the agent that issued it.
 
 Quitting the agent in a session's pane and starting a different one (Codex →
 Claude Code, say) is noticed from the pane's process tree after two polls
@@ -161,6 +163,11 @@ brings it back. A registry-backed session records the switch in the registry.
 A `[[session]]` declared here keeps its TOML untouched: the switch is stored in
 `state.json` (`runtime_overrides`) against the declared `type` and applied at
 boot, until the pane runs the declared agent again or you edit `type`.
+
+**Reloading.** `kill -HUP <daemon pid>` re-reads this file without a restart.
+Sessions operad opened itself (registry-backed) stay, with their current
+autostart and conversation; ⭐ pins, recorded agent switches and conversation
+pins are applied again, and `adb.device_reconnect_s` takes effect.
 
 **Environment.** `OPERAD_TMUX_SOCKET=<name>` points every tmux call at a
 separate server (`tmux -L <name>`) — for running a second instance, or tests,
@@ -220,6 +227,7 @@ ADB wireless debugging configuration (Android only).
 | `retry_interval_s` | number | `300` | Seconds between reconnect attempts. |
 | `phantom_fix` | bool | `true` | Apply the Android phantom process killer workaround. |
 | `boot_delay_s` | number | `15` | Seconds to wait after fresh boot before initializing ADB. |
+| `device_reconnect_s` | number | `120` | Seconds between checks that reattach a `[[adb.device]]` which is missing or offline on its configured `server` (see below). `0` turns it off. |
 | `soft_restart` | bool | `false` | During `operad stream`, before agents start: if the tmux server is in the running com.termux's cgroup, run `am hang --allow-restart` to soft-restart the Android framework, which leaves the sessions in an orphaned cgroup that low-memory kills of the app cannot reach. Every app restarts, the phone freezes for up to about a minute, and Wi-Fi drops briefly. Skipped when the tree is already orphaned, and at most once per 30 min per boot. See [persistence.md](persistence.md#how-the-sessions-used-to-survive). |
 
 **Example:**
@@ -251,6 +259,16 @@ Tile states: **online** (green); **offline** or **unauthorized** (yellow: listed
 but unusable — reconnect, or accept the key prompt); **adb detached**,
 **unreachable** or **not connected** (red: no server lists it). The header
 shows `up/total`. Yellow and red tiles have a ↻ reconnect button.
+
+The daemon also reconnects them by itself every `device_reconnect_s`. A device
+counts as down when it is not online on *its* `server`: one that another tool
+re-attached on the shared server is still dialled on the private one, since
+agents address it with `adb -P <server>`. Before dialling, the reconnect
+target (`host:port`, or `host:5555`) is probed over TCP, so a phone that is off
+or out of range costs a 1.5 s probe and never a blocked `adb connect`. An
+offline transport is disconnected first. A connect that fails although the
+port answers backs off per device (interval × 2ⁿ, at most 30 min).
+`unauthorized` is left alone: it needs the key prompt accepted on the phone.
 
 A device that is online on a rotating wireless-debugging port (anything but
 5555) shows a **5555** button instead. It runs `adb -s <serial> tcpip 5555`,

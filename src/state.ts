@@ -7,7 +7,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { SessionState, SessionStatus, SystemMemorySnapshot, BatterySnapshot, TmxState, SessionConfig, RuntimeOverride, SessionType } from "./types.js";
+import type { SessionState, SessionStatus, SystemMemorySnapshot, BatterySnapshot, TmxState, SessionConfig, RuntimeOverride, ConversationPin, SessionType } from "./types.js";
 import { VALID_TRANSITIONS } from "./types.js";
 import type { Logger } from "./log.js";
 
@@ -411,6 +411,30 @@ export class StateManager {
   clearRuntimeOverride(name: string): void {
     if (this.state.runtime_overrides && name in this.state.runtime_overrides) {
       delete this.state.runtime_overrides[name];
+      this.persist();
+    }
+  }
+
+  // -- Conversation pins -----------------------------------------------------
+
+  /** Conversations TOML-declared sessions were last on (name → pin). */
+  getConversationPins(): Record<string, ConversationPin> {
+    return this.state.conversation_pins ?? {};
+  }
+
+  /** Record that a TOML-declared `type` session is on conversation `id`. */
+  setConversationPin(name: string, type: SessionType, id: string): void {
+    if (!this.state.conversation_pins) this.state.conversation_pins = {};
+    const cur = this.state.conversation_pins[name];
+    if (cur && cur.type === type && cur.id === id) return;
+    this.state.conversation_pins[name] = { type, id };
+    this.persist();
+  }
+
+  /** Drop a session's conversation pin (it switched agent, or the TOML changed). */
+  clearConversationPin(name: string): void {
+    if (this.state.conversation_pins && name in this.state.conversation_pins) {
+      delete this.state.conversation_pins[name];
       this.persist();
     }
   }

@@ -21,8 +21,8 @@ import { makeFakeContext, silentLog, type FakeContext } from "./helpers/fake-con
 import type { AndroidEngine } from "../android-engine.js";
 import { ConversationPinner } from "../conversation-pin.js";
 import { parseProcessSnapshot } from "../runtimes/detect.js";
-import { applyRuntimeOverrides } from "../session-resolver.js";
-import type { SessionType } from "../types.js";
+import { applyRuntimeOverrides, applyConversationPins, mergeReloadedSessions } from "../session-resolver.js";
+import type { SessionConfig, SessionType } from "../types.js";
 import { detectPlatform } from "../platform/platform.js";
 
 let fc: FakeContext;
@@ -290,12 +290,14 @@ describe("MonitoringEngine — conversation pinning", () => {
     expect(session.session_id).toBe("conv-9");
   });
 
-  test("a TOML-declared session is not pinned", async () => {
+  test("a TOML-declared session is pinned in state, not the registry", async () => {
     fc = await makeFakeContext();
     const session = { ...fc.ctx.config.sessions[0], name: "toml-only", path: "/p", type: "agy" as const };
     eng = engineWith(() => "conv-9");
     eng.reconcileSessionRuntime(session, 200, paneRunning("agy --continue"));
-    expect(session.session_id).toBeUndefined();
+    expect(session.session_id).toBe("conv-9");
+    expect(fc.ctx.registry.find("toml-only")).toBeUndefined();
+    expect(fc.ctx.state.getConversationPins()["toml-only"]).toEqual({ type: "agy", id: "conv-9" });
   });
 
   test("while a different tool runs, nothing is pinned to the session", async () => {
@@ -361,6 +363,76 @@ describe("MonitoringEngine — runtime switches", () => {
     for (const args of ["agy", "agy", "claude", "claude"]) eng.reconcileSessionRuntime(session, 200, paneRunning(args));
     expect(session.type).toBe("claude");
     expect(fc.ctx.state.getRuntimeOverrides()["toml-b"]).toBeUndefined();
+  });
+});
+
+describe("MonitoringEngine — conversation pins for TOML sessions", () => {
+  const paneRunning = (args: string) =>
+    parseProcessSnapshot(["  PID  PPID ARGS", "  200   100 -bash", `  300   200 ${args}`].join("\n"));
+
+  function engine(conv: string | null): MonitoringEngine {
+    const log = silentLog();
+    return new MonitoringEngine(
+      fc.ctx, new MemoryMonitor(log), new ActivityDetector(log), new BatteryMonitor(log), fakeAndroidEngine(),
+      { pinner: new ConversationPinner(() => 1_000_000, 0), runtimeFor: () => ({ latestConversationId: () => conv }) },
+    );
+  }
+
+  test("a TOML agy session's conversation is pinned in state", async () => {
+    fc = await makeFakeContext();
+    const session = { ...fc.ctx.config.sessions[0], name: "toml-agy", path: "/p", type: "agy" as SessionType, session_id: undefined as string | undefined };
+    eng = engine("agy-conv-1");
+    eng.reconcileSessionRuntime(session, 200, paneRunning("agy"));
+    expect(session.session_id).toBe("agy-conv-1");
+    expect(fc.ctx.state.getConversationPins()["toml-agy"]).toEqual({ type: "agy", id: "agy-conv-1" });
+  });
+
+  test("switching the TOML session to another agent drops its pin", async () => {
+    fc = await makeFakeContext();
+    fc.ctx.state.setConversationPin("toml-sw", "codex", "codex-conv");
+    const session = { ...fc.ctx.config.sessions[0], name: "toml-sw", path: "/p", type: "codex" as SessionType, session_id: "codex-conv" as string | undefined };
+    eng = engine(null);
+    eng.reconcileSessionRuntime(session, 200, paneRunning("claude --continue"));
+    eng.reconcileSessionRuntime(session, 200, paneRunning("claude --continue"));
+    expect(session.type).toBe("claude");
+    expect(fc.ctx.state.getConversationPins()["toml-sw"]).toBeUndefined();
+  });
+});
+
+describe("applyConversationPins", () => {
+  test("applies a pin to a session of the pin's type and reports the rest stale", () => {
+    const sessions = [
+      { name: "a", type: "agy" }, { name: "b", type: "claude" },
+    ] as Array<{ name: string; type: SessionType; session_id?: string }>;
+    const stale = applyConversationPins(sessions as never, {
+      a: { type: "agy", id: "agy-1" },
+      // b was switched back to Claude Code: a Codex id means nothing to it.
+      b: { type: "codex", id: "codex-1" },
+      gone: { type: "agy", id: "agy-2" },
+    });
+    expect(sessions[0].session_id).toBe("agy-1");
+    expect(sessions[1].session_id).toBeUndefined();
+    expect(stale.sort()).toEqual(["b", "gone"]);
+  });
+});
+
+describe("mergeReloadedSessions", () => {
+  const cfg = (name: string, extra: Record<string, unknown> = {}) =>
+    ({ name, type: "claude", enabled: false, ...extra }) as unknown as SessionConfig;
+
+  test("brings back registry sessions a reload dropped, keeping their live enabled/session_id", () => {
+    const fresh = [cfg("toml-1", { enabled: true })];
+    const previous = [cfg("toml-1"), cfg("reg-1", { enabled: true, session_id: "live-id" })];
+    const registry = [cfg("reg-1", { session_id: "old-id" }), cfg("reg-2"), cfg("toml-1", { type: "codex" })];
+    const added = mergeReloadedSessions(fresh, previous, registry);
+    expect(added).toEqual(["reg-1", "reg-2"]);
+    expect(fresh.map((s) => s.name)).toEqual(["toml-1", "reg-1", "reg-2"]);
+    // The TOML wins a name clash.
+    expect(fresh[0].type).toBe("claude");
+    expect(fresh[0].enabled).toBe(true);
+    expect(fresh[1].enabled).toBe(true);
+    expect(fresh[1].session_id).toBe("live-id");
+    expect(fresh[2].enabled).toBe(false);
   });
 });
 
