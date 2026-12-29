@@ -2,15 +2,19 @@
   /**
    * AdbStatus.svelte — the ADB card: devices on the shared adb server, and a
    * tile per configured test device ([[adb.device]]) showing whether it is
-   * online, listed but unusable (offline / unauthorized), or down.
+   * online, listed but unusable (offline / unauthorized), or down. A device
+   * online on a rotating wireless-debugging port gets a "5555" button that
+   * pins it to the fixed port so reconnects keep working.
    */
-  import { fetchAdbOverview, adbConnect, adbDisconnectDevice, adbReconnect } from "$lib/api";
+  import { fetchAdbOverview, adbConnect, adbDisconnectDevice, adbReconnect, adbPinPort } from "$lib/api";
   import type { AdbDevice, AdbExpectedDevice } from "$lib/types";
   import AdbDeviceIcon from "./AdbDeviceIcon.svelte";
 
   let devices: AdbDevice[] = $state([]);
   let expected: AdbExpectedDevice[] = $state([]);
-  /** Names of configured devices with a reconnect in flight */
+  /** Port pin-port moves a device to (PINNED_ADB_PORT in the daemon). */
+  const PINNED_PORT = 5555;
+  /** Names of configured devices with a reconnect or pin in flight */
   let reconnecting: Set<string> = $state(new Set());
   /** Last reconnect result per device name, shown in the tile's tooltip/line */
   let reconnectMsg: Record<string, string> = $state({});
@@ -76,6 +80,25 @@
       next.delete(dev.name);
       reconnecting = next;
     }
+  }
+
+  async function handlePin(dev: AdbExpectedDevice) {
+    reconnecting = new Set([...reconnecting, dev.name]);
+    try {
+      const r = await adbPinPort(dev.name);
+      reconnectMsg = { ...reconnectMsg, [dev.name]: r.message ?? (r.ok ? `on ${PINNED_PORT}` : "pin failed") };
+      if (!r.ok) error = `${dev.name}: ${r.message ?? "pin failed"}`;
+      await refresh();
+    } finally {
+      const next = new Set(reconnecting);
+      next.delete(dev.name);
+      reconnecting = next;
+    }
+  }
+
+  /** Online, but on a port other than 5555 (mirrors canPinPort in the daemon). */
+  function canPin(d: AdbExpectedDevice): boolean {
+    return d.status === "online" && d.listedPort !== null && d.listedPort !== PINNED_PORT;
   }
 
   /** Tile colour class + short status word for a configured device. */
@@ -174,14 +197,22 @@
           </span>
           <span class="tile-name">{d.name}</span>
           <span class="tile-status">{t.text}</span>
-          {#if t.tone !== "up" && d.port !== null}
+          {#if t.tone !== "up"}
             <button
               class="tile-btn"
               onclick={() => handleReconnect(d)}
               disabled={reconnecting.has(d.name)}
               aria-label="Reconnect {d.name}"
-              title="adb connect {d.host}:{d.port}"
+              title="adb connect {d.host}:{d.port ?? PINNED_PORT}"
             >{reconnecting.has(d.name) ? "…" : "↻"}</button>
+          {:else if canPin(d)}
+            <button
+              class="tile-btn pin-btn"
+              onclick={() => handlePin(d)}
+              disabled={reconnecting.has(d.name)}
+              aria-label="Move {d.name} to port {PINNED_PORT}"
+              title="On rotating port {d.listedPort}: adb tcpip {PINNED_PORT}, then connect {d.host}:{PINNED_PORT} (lasts until the device reboots; adb drops for a few seconds)"
+            >{reconnecting.has(d.name) ? "pinning…" : `→ ${PINNED_PORT}`}</button>
           {/if}
         </div>
       {/each}
@@ -398,6 +429,22 @@
   }
   .tile-btn:hover { background: rgba(255, 255, 255, 0.14); color: var(--text-primary); }
   .tile-btn:disabled { opacity: 0.5; cursor: default; }
+  /*
+   * "→ 5555" pill under the status of a device on a rotating port: in the
+   * flow (not the corner) so it never covers the wide tablet icon; amber to
+   * flag the unpinned port.
+   */
+  .pin-btn {
+    position: static;
+    width: auto;
+    height: 1.125rem;
+    margin-top: 0.125rem;
+    padding: 0 0.375rem;
+    font-size: 0.5625rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--accent-yellow);
+    background: rgba(210, 153, 34, 0.14);
+  }
 
   .error-bar {
     padding: 0.25rem 0.75rem 0.5rem;

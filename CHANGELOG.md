@@ -11,8 +11,11 @@ All notable changes to this project will be documented in this file.
   icon (phone, S Pen phone, Pixel, tablet, emulator — inferred from the adb
   model) and its state: online, offline/unauthorized, or down. A device no
   server lists is probed over TCP to tell "adb detached" from "unreachable".
-  The header shows how many are up. Down tiles with a port get a reconnect
-  button (`POST /api/adb/reconnect/:name`).
+  The header shows how many are up. Yellow and red tiles get a reconnect
+  button (`POST /api/adb/reconnect/:name`; port 5555 when none is configured).
+- A test device online on a rotating wireless-debugging port gets a **5555**
+  button that pins it to port 5555 (`adb tcpip 5555` + connect,
+  `POST /api/adb/pin-port/:name`), until it reboots.
 - `GET /api/adb` reads `adb devices -l`, so entries carry model and product,
   and adds `expected` with each configured device's status.
 

@@ -2,7 +2,8 @@
  * adb-routes.ts — ADB device management REST API route handlers.
  *
  * Handles GET /api/adb, POST /api/adb/connect, POST /api/adb/reconnect/:name,
- * POST /api/adb/disconnect, and POST /api/adb/disconnect/:serial.
+ * POST /api/adb/pin-port/:name, POST /api/adb/disconnect, and
+ * POST /api/adb/disconnect/:serial.
  *
  * Extracted from RestHandler (rest-handler.ts) as part of domain split.
  */
@@ -12,13 +13,41 @@ import type { OrchestratorContext } from "../orchestrator-context.js";
 import { detectPlatform } from "../platform/platform.js";
 import {
   DEFAULT_ADB_SERVER,
+  PINNED_ADB_PORT,
   adbServerPorts,
+  canPinPort,
+  reconnectTarget,
   listAdbServer,
   matchExpectedDevices,
   probeMissing,
   type AdbExpectedDeviceStatus,
   type AdbListedDevice,
+  type AdbServerListing,
 } from "../adb-devices.js";
+import type { AdbExpectedDevice } from "../types.js";
+
+/** `adb [-P server] <args…>` — plain `adb` for the shared server. */
+function adbArgs(server: number, args: string[]): string[] {
+  return server === DEFAULT_ADB_SERVER ? args : ["-P", String(server), ...args];
+}
+
+/** Run adb with a timeout; returns its combined output, trimmed. */
+function runAdb(server: number, args: string[], timeoutMs: number): string {
+  const r = spawnSync(ADB_BIN, adbArgs(server, args), { encoding: "utf-8", timeout: timeoutMs, stdio: ["ignore", "pipe", "pipe"] });
+  return ((r.stdout ?? "") + (r.stderr ?? "")).trim();
+}
+
+/**
+ * `adb connect host:port` on one server. adb exits 0 even on "failed to
+ * connect", so success is read from the last output line.
+ */
+function adbConnectTo(server: number, target: string): { ok: boolean; message: string } {
+  const message = runAdb(server, ["connect", target], 10_000).split("\n").pop() ?? "";
+  const ok = /connected to/.test(message) && !/failed|unable/i.test(message);
+  return { ok, message };
+}
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 /** Resolve ADB binary path via platform abstraction */
 const ADB_BIN = detectPlatform().resolveAdbPath() ?? "adb";
@@ -50,29 +79,86 @@ export class AdbRoutes {
     return { devices: shared, expected };
   }
 
+  /** List every server a device could be on and match just that device. */
+  private statusOf(dev: AdbExpectedDevice): { listings: AdbServerListing[]; status: AdbExpectedDeviceStatus } {
+    const listings = adbServerPorts([dev]).map((port) => {
+      try {
+        return listAdbServer(ADB_BIN, port);
+      } catch {
+        return { server: port, devices: [] };
+      }
+    });
+    return { listings, status: matchExpectedDevices([dev], listings)[0] };
+  }
+
   /**
    * POST /api/adb/reconnect/:name: `adb [-P server] connect host:port` for a
    * configured device. Only configured devices can be targeted, so the route
-   * never passes a client-supplied address to adb.
+   * never passes a client-supplied address to adb. A device without a
+   * configured port is tried on 5555 — where the pin-port action puts it, and
+   * adb's own default for `adb connect <host>`.
    */
   adbReconnectDevice(name: string): { status: number; data: unknown } {
     const dev = (this.ctx.config.adb.devices ?? []).find((d) => d.name === name);
     if (!dev) return { status: 404, data: { ok: false, message: `No [[adb.device]] named ${name}` } };
-    if (dev.port === undefined) {
-      return { status: 400, data: { ok: false, message: `${name} has no port configured (rotating wireless-debugging port); pair it from the device` } };
-    }
     const server = dev.server ?? DEFAULT_ADB_SERVER;
-    const target = `${dev.host}:${dev.port}`;
-    const args = server === DEFAULT_ADB_SERVER ? ["connect", target] : ["-P", String(server), "connect", target];
+    const target = reconnectTarget(dev);
     try {
-      const r = spawnSync(ADB_BIN, args, { encoding: "utf-8", timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
-      const message = ((r.stdout ?? "") + (r.stderr ?? "")).trim().split("\n").pop() ?? "";
-      // adb exits 0 even on "failed to connect"; the text is the only signal.
-      const ok = /connected to/.test(message) && !/failed|unable/i.test(message);
+      const { ok, message } = adbConnectTo(server, target);
       if (ok && server === DEFAULT_ADB_SERVER) this.ctx.invalidateAdbSerial();
-      return { status: ok ? 200 : 502, data: { ok, message } };
+      return { status: ok ? 200 : 502, data: { ok, message, target } };
     } catch (err) {
-      return { status: 500, data: { ok: false, message: (err as Error).message } };
+      return { status: 500, data: { ok: false, message: (err as Error).message, target } };
+    }
+  }
+
+  /**
+   * POST /api/adb/pin-port/:name: move an online device off its rotating
+   * wireless-debugging port onto 5555 — `adb -s <serial> tcpip 5555` (adbd on
+   * the device restarts listening on 5555, dropping the current transport),
+   * then `adb connect host:5555` until it answers, then drop the stale serial.
+   * The pin lasts until the device reboots; adbd's port is not persisted
+   * without root (persist.adb.tcp.port).
+   */
+  async adbPinPort(name: string): Promise<{ status: number; data: unknown }> {
+    const dev = (this.ctx.config.adb.devices ?? []).find((d) => d.name === name);
+    if (!dev) return { status: 404, data: { ok: false, message: `No [[adb.device]] named ${name}` } };
+    const { listings, status } = this.statusOf(dev);
+    if (!canPinPort(status)) {
+      const why = status.status !== "online"
+        ? `${name} is ${status.status}; it must be online to change its port`
+        : `${name} is already on port ${status.listedPort ?? "(none)"}`;
+      return { status: 409, data: { ok: false, message: why } };
+    }
+    const oldSerial = status.serial as string;
+    // Send tcpip through a server whose transport for the serial is live.
+    const via = listings.find((l) => l.devices.some((d) => d.serial === oldSerial && d.state === "device"))?.server
+      ?? status.server;
+    const server = dev.server ?? DEFAULT_ADB_SERVER;
+    const target = `${dev.host}:${PINNED_ADB_PORT}`;
+    try {
+      const tcpip = runAdb(via, ["-s", oldSerial, "tcpip", String(PINNED_ADB_PORT)], 10_000);
+      if (!/restarting in TCP mode/i.test(tcpip)) {
+        return { status: 502, data: { ok: false, message: tcpip || "adb tcpip gave no output", target } };
+      }
+      // adbd takes a moment to come back on the new port.
+      let last = { ok: false, message: "" };
+      for (let attempt = 0; attempt < 8 && !last.ok; attempt++) {
+        await sleep(1000);
+        last = adbConnectTo(server, target);
+      }
+      // The old transport is dead after the adbd restart; drop it from every server listing it.
+      for (const l of listings) {
+        if (l.devices.some((d) => d.serial === oldSerial)) runAdb(l.server, ["disconnect", oldSerial], 5000);
+      }
+      if (server === DEFAULT_ADB_SERVER || via === DEFAULT_ADB_SERVER) this.ctx.invalidateAdbSerial();
+      const message = last.ok
+        ? `${oldSerial} → ${target} (until the device reboots)`
+        : `adbd restarted on ${PINNED_ADB_PORT} but connect failed: ${last.message}`;
+      this.ctx.log.info("adb pin-port", { name, from: oldSerial, to: target, ok: last.ok });
+      return { status: last.ok ? 200 : 502, data: { ok: last.ok, message, target } };
+    } catch (err) {
+      return { status: 500, data: { ok: false, message: (err as Error).message, target } };
     }
   }
 

@@ -707,6 +707,12 @@ export class RestHandler {
             if (!devName) return { status: 400, data: { error: "Device name required" } };
             return this.adbRoutes.adbReconnectDevice(devName);
           }
+          if (name === "pin-port") {
+            if (method !== "POST") return { status: 405, data: { error: "Method not allowed" } };
+            const devName = segments[2] ?? "";
+            if (!devName) return { status: 400, data: { error: "Device name required" } };
+            return await this.adbRoutes.adbPinPort(devName);
+          }
           if (name === "connect") {
             if (method !== "POST") return { status: 405, data: { error: "Method not allowed" } };
             return this.adbRoutes.adbWirelessConnect();

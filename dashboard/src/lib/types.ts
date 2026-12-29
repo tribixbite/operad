@@ -142,6 +142,8 @@ export interface AdbExpectedDevice {
   status: "online" | "unauthorized" | "offline" | "missing";
   state: string | null;
   serial: string | null;
+  /** Port in the listed serial (a rotating wireless-debugging port, or 5555); null when missing/portless. */
+  listedPort: number | null;
   servers: number[];
   model: string | null;
   icon: AdbDeviceIconKind;

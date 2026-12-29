@@ -36,7 +36,7 @@ boot_delay_s = 15
 # [[adb.device]]
 # name = "Pixel 11 Pro"
 # host = "192.168.0.168"               # matched against the serial's IP, any port
-# port = 5555                          # optional: reconnect button + reachability probe
+# port = 5555                          # optional: reconnect target (default 5555) + reachability probe
 # server = 5038                        # optional: adb -P server it lives on (default 5037)
 # icon = "pixel"                       # optional: phone | phone-stylus | pixel | tablet | emulator
 

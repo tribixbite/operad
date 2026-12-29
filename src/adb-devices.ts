@@ -58,6 +58,11 @@ export interface AdbExpectedDeviceStatus {
   state: string | null;
   /** Serial it is listed under, null when missing. */
   serial: string | null;
+  /**
+   * Port in the listed serial (e.g. a rotating wireless-debugging port such
+   * as 40063). null when missing or the serial has no port (emulator-5554).
+   */
+  listedPort: number | null;
   /** Servers that list it. */
   servers: number[];
   model: string | null;
@@ -67,6 +72,26 @@ export interface AdbExpectedDeviceStatus {
    * connection (phone up, adb just not attached). null = not probed.
    */
   reachable: boolean | null;
+}
+
+/**
+ * The fixed port `adb tcpip` pins a device to. It is also the port adb uses
+ * for `adb connect <host>` without one, so a device with no configured port
+ * is reconnected on it.
+ */
+export const PINNED_ADB_PORT = 5555;
+
+/**
+ * Whether a device can be moved onto PINNED_ADB_PORT: it must be online
+ * (`adb tcpip` goes through the live transport) and listed on another port.
+ */
+export function canPinPort(s: Pick<AdbExpectedDeviceStatus, "status" | "listedPort">): boolean {
+  return s.status === "online" && s.listedPort !== null && s.listedPort !== PINNED_ADB_PORT;
+}
+
+/** host:port a reconnect dials: the configured port, else PINNED_ADB_PORT. */
+export function reconnectTarget(dev: Pick<AdbExpectedDevice, "host" | "port">): string {
+  return `${dev.host}:${dev.port ?? PINNED_ADB_PORT}`;
 }
 
 /** Every icon the dashboard can draw. Kept here so config validation and UI agree. */
@@ -121,6 +146,12 @@ function serialHost(serial: string): string {
   return m ? m[1] : serial;
 }
 
+/** Port part of a serial, null when it has none. */
+function serialPort(serial: string): number | null {
+  const m = /:(\d+)$/.exec(serial);
+  return m ? Number(m[1]) : null;
+}
+
 const STATUS_RANK: Record<AdbExpectedStatus, number> = { online: 3, unauthorized: 2, offline: 1, missing: 0 };
 
 function statusOf(state: string): AdbExpectedStatus {
@@ -165,6 +196,7 @@ export function matchExpectedDevices(
       status: best?.status ?? "missing",
       state: best?.dev.state ?? null,
       serial: best?.dev.serial ?? null,
+      listedPort: best ? serialPort(best.dev.serial) : null,
       servers,
       model,
       icon: cfg.icon ?? inferDeviceIcon(model ?? undefined, best?.dev.serial ?? cfg.host),

@@ -16,6 +16,9 @@ import {
   matchExpectedDevices,
   probeTcp,
   adbServerPorts,
+  canPinPort,
+  reconnectTarget,
+  PINNED_ADB_PORT,
   type AdbServerListing,
 } from "../adb-devices.js";
 import { loadConfig } from "../config.js";
@@ -84,7 +87,16 @@ describe("matchExpectedDevices", () => {
 
   test("matches by host only, so a rotating wireless-debugging port still matches", () => {
     const [r] = matchExpectedDevices([cfg({ name: "Tab", host: "192.168.0.28", port: undefined })], listings);
-    expect(r).toMatchObject({ status: "online", serial: "192.168.0.28:40063", icon: "tablet" });
+    expect(r).toMatchObject({ status: "online", serial: "192.168.0.28:40063", icon: "tablet", listedPort: 40063 });
+  });
+
+  test("listedPort is the port of the matched serial, null when missing or portless", () => {
+    const r = matchExpectedDevices([
+      cfg({ name: "Note10+", host: "192.168.0.111" }),
+      cfg({ name: "Pixel", host: "192.168.0.168" }),
+      cfg({ name: "Emu", host: "emulator-5554", port: undefined }),
+    ], listings);
+    expect(r.map((x) => x.listedPort)).toEqual([5555, null, null]);
   });
 
   test("unauthorized and offline are reported as such", () => {
@@ -110,6 +122,25 @@ describe("matchExpectedDevices", () => {
   test("a host given as a full serial matches that serial exactly", () => {
     const [r] = matchExpectedDevices([cfg({ name: "Emu", host: "emulator-5554", port: undefined })], listings);
     expect(r).toMatchObject({ status: "online", icon: "phone-stylus" });
+  });
+});
+
+describe("canPinPort", () => {
+  const base = { status: "online", listedPort: 40063 } as const;
+  test("only an online device on a port other than 5555 can be pinned", () => {
+    expect(PINNED_ADB_PORT).toBe(5555);
+    expect(canPinPort(base)).toBe(true);
+    expect(canPinPort({ ...base, listedPort: 5555 })).toBe(false);
+    expect(canPinPort({ ...base, listedPort: null })).toBe(false);
+    expect(canPinPort({ ...base, status: "offline" })).toBe(false);
+    expect(canPinPort({ ...base, status: "missing", listedPort: null })).toBe(false);
+  });
+});
+
+describe("reconnectTarget", () => {
+  test("uses the configured port, else 5555 (where pin-port puts a device)", () => {
+    expect(reconnectTarget({ host: "192.168.0.111", port: 5556 })).toBe("192.168.0.111:5556");
+    expect(reconnectTarget({ host: "192.168.0.28" })).toBe("192.168.0.28:5555");
   });
 });
 
@@ -204,9 +235,18 @@ describe("RestHandler /api/adb with [[adb.device]]", () => {
     expect(d.expected[1]).toMatchObject({ status: "missing", reachable: null, icon: "tablet" });
   });
 
-  test("reconnect: POST only, configured names only, needs a port", async () => {
+  // No successful-path POST here: it would run `adb connect` against the
+  // machine's real shared adb server. The dialled target is covered by reconnectTarget.
+  test("reconnect: POST only, configured names only", async () => {
     expect((await h.handleDashboardApi("GET", "/api/adb/reconnect/Lab%20phone", "")).status).toBe(405);
     expect((await h.handleDashboardApi("POST", "/api/adb/reconnect/nope", "")).status).toBe(404);
-    expect((await h.handleDashboardApi("POST", "/api/adb/reconnect/Rotating%20tab", "")).status).toBe(400);
+  });
+
+  test("pin-port: POST only, configured names only, refuses a device that is not online", async () => {
+    expect((await h.handleDashboardApi("GET", "/api/adb/pin-port/Lab%20phone", "")).status).toBe(405);
+    expect((await h.handleDashboardApi("POST", "/api/adb/pin-port/nope", "")).status).toBe(404);
+    const res = await h.handleDashboardApi("POST", "/api/adb/pin-port/Lab%20phone", "");
+    expect(res.status).toBe(409);
+    expect(res.data).toMatchObject({ ok: false });
   });
 });

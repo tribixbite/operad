@@ -1191,14 +1191,24 @@ Toggle auto-stop for a package.
 from `adb devices -l` — `{ serial, state, model?, product?, device?, transportId? }`.
 `expected`: one entry per configured `[[adb.device]]`, matched across every
 server a device is configured on — `{ name, host, port, server, status, state,
-serial, servers, model, icon, reachable }`, where `status` is `online`,
+serial, listedPort, servers, model, icon, reachable }`, where `listedPort` is
+the port in the matched serial (null when missing or portless), and `status` is `online`,
 `unauthorized`, `offline` or `missing`, and `reachable` is the TCP probe result
 for a missing device with a port (`null` when not probed).
 
 #### `POST /api/adb/reconnect/:name`
-`adb [-P server] connect host:port` for the `[[adb.device]]` with that name.
-404 for an unknown name, 400 when the device has no `port`, 502 when adb
-reports a failed connect. Only configured devices can be targeted.
+`adb [-P server] connect host:port` for the `[[adb.device]]` with that name;
+a device without a `port` is dialled on 5555. Returns `{ ok, message, target }`:
+404 for an unknown name, 502 when adb reports a failed connect. Only
+configured devices can be targeted.
+
+#### `POST /api/adb/pin-port/:name`
+Move an online `[[adb.device]]` from its rotating port to 5555:
+`adb -s <serial> tcpip 5555`, then `adb connect host:5555` (up to 8 tries, 1 s
+apart), then `adb disconnect <old serial>`. Returns `{ ok, message, target }`:
+404 for an unknown name, 409 when the device is not online or is already on
+5555, 502 when `tcpip` or the connect fails. The pin lasts until the device
+reboots.
 
 #### `POST /api/adb/connect`
 Initiate wireless ADB connection (runs `connect_script`).

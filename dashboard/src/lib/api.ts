@@ -622,6 +622,17 @@ export async function adbReconnect(name: string): Promise<{ ok: boolean; message
   }
 }
 
+/** Move an online configured device onto port 5555 (`adb tcpip 5555` + connect). */
+export async function adbPinPort(name: string): Promise<{ ok: boolean; message?: string }> {
+  try {
+    const res = await fetch(`/api/adb/pin-port/${encodeURIComponent(name)}`, { method: "POST" });
+    noteResponse(res);
+    return (await res.json()) as { ok: boolean; message?: string };
+  } catch {
+    return { ok: false, message: "Request failed" };
+  }
+}
+
 export async function adbConnect(): Promise<{ ok: boolean; message?: string }> {
   try {
     const res = await fetch("/api/adb/connect", { method: "POST" });

@@ -234,7 +234,7 @@ so a dropped one shows as down instead of just disappearing.
 |---|---|---|---|
 | `name` | string | the host | Label on the tile. |
 | `host` | string | required | IP or hostname, matched against the host part of the adb serial (any port), or a full serial such as `emulator-5554`. |
-| `port` | number | none | adb port. Enables the tile's reconnect button (`adb connect host:port`) and the TCP probe that tells "adb detached" (port answers) from "unreachable". Leave it out for a rotating wireless-debugging port. |
+| `port` | number | none | adb port. Reconnect dials `host:port` (`host:5555` when unset), and the TCP probe that tells "adb detached" (port answers) from "unreachable" runs only when it is set. Leave it out for a rotating wireless-debugging port. |
 | `server` | number | `5037` | adb server the device is attached to (`adb -P <server>`). Listing a non-default server starts it if it is not running. |
 | `model` | string | none | adb model (e.g. `Pixel_8_Pro`). Narrows the match when two devices share a host. |
 | `icon` | string | from the model | `phone`, `phone-stylus`, `pixel`, `tablet` or `emulator`. Inferred: `Pixel*` → pixel, Samsung `SM_N*`/`SM_S9x8` → phone-stylus, `SM_P*`/`SM_T*`/`SM_X*` → tablet. |
@@ -242,7 +242,14 @@ so a dropped one shows as down instead of just disappearing.
 Tile states: **online** (green); **offline** or **unauthorized** (yellow: listed
 but unusable — reconnect, or accept the key prompt); **adb detached**,
 **unreachable** or **not connected** (red: no server lists it). The header
-shows `up/total`.
+shows `up/total`. Yellow and red tiles have a ↻ reconnect button.
+
+A device that is online on a rotating wireless-debugging port (anything but
+5555) shows a **5555** button instead. It runs `adb -s <serial> tcpip 5555`,
+connects `host:5555` and drops the old serial, so later reconnects find it on
+a fixed port. adb on that device drops for a few seconds while adbd restarts,
+and the pin lasts until the device reboots (keeping it across reboots needs
+root: `setprop persist.adb.tcp.port 5555`).
 
 ```toml
 [[adb.device]]
