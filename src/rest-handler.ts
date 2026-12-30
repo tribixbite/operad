@@ -25,9 +25,9 @@ import type { AgentEngine } from "./agent-engine.js";
 import type { ToolEngine } from "./tool-engine.js";
 import type {
   SessionConfig, ProjectTokenUsage, TokenRange, TokenRangeSummary,
-  SessionType,
+  SessionType, DisplayLabelKind,
 } from "./types.js";
-import { parseSwitchboardPatch, isSdkBridgeAllowed } from "./types.js";
+import { parseSwitchboardPatch, isSdkBridgeAllowed, MAX_DISPLAY_LABEL } from "./types.js";
 import { detectPlatform } from "./platform/platform.js";
 import { Logger } from "./log.js";
 import { buildOodaContext } from "./cognitive.js";
@@ -201,6 +201,37 @@ export class RestHandler {
   // ---------------------------------------------------------------------------
   // REST API handler (extracted from Daemon.handleDashboardApi — Sprint 13 Task 7)
   // ---------------------------------------------------------------------------
+
+  /**
+   * POST /api/label/<session|adb>/<name> { label }: set or clear the name the
+   * dashboard shows for a session or a configured adb device. Only known
+   * names can be labelled, so stray requests cannot grow state.json.
+   */
+  private setDisplayLabel(kind: string, name: string, body: string): { status: number; data: unknown } {
+    if (kind !== "session" && kind !== "adb") {
+      return { status: 400, data: { error: "Label kind must be session or adb" } };
+    }
+    if (!name) return { status: 400, data: { error: "Name required" } };
+    let label: string | null;
+    try {
+      const parsed = (body ? JSON.parse(body) : {}) as { label?: unknown };
+      if (parsed.label !== null && parsed.label !== undefined && typeof parsed.label !== "string") {
+        return { status: 400, data: { error: "label must be a string or null" } };
+      }
+      label = (parsed.label as string | null | undefined)?.trim() || null;
+    } catch {
+      return { status: 400, data: { error: "Invalid JSON body" } };
+    }
+    if (label && label.length > MAX_DISPLAY_LABEL) {
+      return { status: 400, data: { error: `Label longer than ${MAX_DISPLAY_LABEL} characters` } };
+    }
+    const known = kind === "adb"
+      ? (this.ctx.config.adb.devices ?? []).some((d) => d.name === name)
+      : name in this.ctx.state.getState().sessions || this.ctx.config.sessions.some((c) => c.name === name);
+    if (!known) return { status: 404, data: { error: `No ${kind === "adb" ? "[[adb.device]]" : "session"} named ${name}` } };
+    this.ctx.state.setDisplayLabel(kind as DisplayLabelKind, name, label);
+    return { status: 200, data: { ok: true, kind, name, label } };
+  }
 
   /**
    * Token usage for every non-stopped Claude project, from both the configured
@@ -696,6 +727,12 @@ export class RestHandler {
             return { status: 400, data: { error: "Invalid package name" } };
           }
           return this.ctx.toggleAutoStop(name);
+        }
+        case "label": {
+          // POST /api/label/<session|adb>/<name>  { label: string | null }
+          // Dashboard-only display name; null or "" clears it.
+          if (method !== "POST") return { status: 405, data: { error: "Method not allowed" } };
+          return this.setDisplayLabel(name ?? "", segments[2] ?? "", body ?? "");
         }
         case "adb":
           if (!name) {

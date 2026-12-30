@@ -425,6 +425,17 @@ describe("cmdStatus — per-session lookup", () => {
     expect(svc?.autostart).toBe(true);
   });
 
+  test("global status carries the dashboard label, null when none", () => {
+    const sh = makeStatusHarness([makeSession("svc", makeProjectPath("svc")), makeSession("other", makeProjectPath("other"))]);
+    h = sh;
+    sh.state.forceStatus("svc", "running");
+    sh.state.forceStatus("other", "running");
+    sh.state.setDisplayLabel("session", "svc", "  My service  ");
+    const data = sh.cmds.cmdStatus().data as { sessions: Array<{ name: string; label: string | null }> };
+    expect(data.sessions.find((s) => s.name === "svc")?.label).toBe("My service");
+    expect(data.sessions.find((s) => s.name === "other")?.label).toBeNull();
+  });
+
   test("global status quota is null when memoryDb is null", () => {
     const sh = makeStatusHarness([]);
     h = sh;

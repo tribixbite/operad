@@ -80,6 +80,12 @@ export interface AdbExpectedDeviceStatus {
   listedPort: number | null;
   /** Servers that list it. */
   servers: number[];
+  /**
+   * Its state on its own (configured) server. Differs from `status` when it
+   * is online only through another server — e.g. attached to the shared
+   * 5037 but not to its private 5038, so tools using 5038 cannot reach it.
+   */
+  ownStatus: AdbExpectedStatus;
   model: string | null;
   icon: AdbDeviceIcon;
   /**
@@ -194,7 +200,9 @@ export function matchExpectedDevices(
 ): AdbExpectedDeviceStatus[] {
   return expected.map((cfg) => {
     const host = knownHosts[cfg.name] ?? cfg.host;
+    const ownServer = cfg.server ?? DEFAULT_ADB_SERVER;
     let best: { dev: AdbListedDevice; status: AdbExpectedStatus } | null = null;
+    let ownStatus: AdbExpectedStatus = "missing";
     const servers: number[] = [];
     for (const { server, devices } of listings) {
       let onThisServer = false;
@@ -203,6 +211,7 @@ export function matchExpectedDevices(
         onThisServer = true;
         const status = statusOf(dev.state);
         if (!best || STATUS_RANK[status] > STATUS_RANK[best.status]) best = { dev, status };
+        if (server === ownServer && STATUS_RANK[status] > STATUS_RANK[ownStatus]) ownStatus = status;
       }
       if (onThisServer) servers.push(server);
     }
@@ -213,8 +222,9 @@ export function matchExpectedDevices(
       configuredHost: cfg.host,
       hwSerial: best?.dev.hwSerial ?? cfg.serial ?? null,
       port: cfg.port ?? null,
-      server: cfg.server ?? DEFAULT_ADB_SERVER,
+      server: ownServer,
       status: best?.status ?? "missing",
+      ownStatus,
       state: best?.dev.state ?? null,
       serial: best?.dev.serial ?? null,
       listedPort: best ? serialPort(best.dev.serial) : null,

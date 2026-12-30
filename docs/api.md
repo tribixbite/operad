@@ -1191,14 +1191,22 @@ Toggle auto-stop for a package.
 from `adb devices -l` — `{ serial, state, model?, product?, device?, transportId? }`.
 `expected`: one entry per configured `[[adb.device]]`, matched across every
 server a device is configured on — `{ name, host, configuredHost, hwSerial,
-port, server, status, state, serial, listedPort, servers, model, icon,
-reachable }`. `host` is where the device is now (the matched transport's host,
+port, server, status, ownStatus, state, serial, listedPort, servers, model,
+icon, reachable, label, sharing }`. `host` is where the device is now (the matched transport's host,
 else its last address verified by serial, else `configuredHost`); `hwSerial`
 is its `ro.serialno` as read from the device (else the configured `serial`);
 `listedPort` is the port in the matched serial (null when missing or
 portless); `status` is `online`, `unauthorized`, `offline` or `missing`; and
 `reachable` is the TCP probe result for a missing device with a port (`null`
-when not probed).
+when not probed). `ownStatus` is the device's state on its own `server`: it
+differs from `status` when the device is online only through another server
+(e.g. the shared 5037 but not its 5038). `label` is the dashboard display name
+(`null` when none). `sharing` is who is using the device, from its
+`/sdcard/agent-sharing.md` (read with `adb shell cat` at most once a minute per
+device; `null` until read): `{ state, holds, last, header, events }`, `state`
+being `in-use`, `stale` (only checkouts past their `until`, or 12 h old without
+one, are open), `free`, or `none` (no OUT/IN lines); `holds` are the open
+checkouts `{ holder, since, until, note, stale }`.
 
 #### `GET /api/adb/device/:name`
 `{ ok, device, details }`: the device's `expected` entry, plus live
@@ -1224,6 +1232,15 @@ apart), then `adb disconnect <old serial>`. Returns `{ ok, message, target }`:
 404 for an unknown name, 409 when the device is not online or is already on
 5555, 502 when `tcpip` or the connect fails. The pin lasts until the device
 reboots.
+
+#### `POST /api/label/:kind/:name`
+Body `{ label: string | null }`. Set the dashboard display name of a session
+(`kind` = `session`) or a configured `[[adb.device]]` (`kind` = `adb`); `null`,
+`""` or the real name clears it. Kept in `state.json` `display_labels`; tmux,
+IPC, the CLI and the config keep the real name. Returns `{ ok, kind, name,
+label }`: 400 for another kind, a non-string label, invalid JSON or more than
+40 characters; 404 for an unknown name. `GET /api/status` sessions carry it as
+`label`.
 
 #### `POST /api/adb/connect`
 Initiate wireless ADB connection (runs `connect_script`).

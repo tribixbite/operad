@@ -7,7 +7,7 @@
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { SessionState, SessionStatus, SystemMemorySnapshot, BatterySnapshot, TmxState, SessionConfig, RuntimeOverride, ConversationPin, SessionType } from "./types.js";
+import type { SessionState, SessionStatus, SystemMemorySnapshot, BatterySnapshot, TmxState, SessionConfig, RuntimeOverride, ConversationPin, SessionType, DisplayLabelKind } from "./types.js";
 import { VALID_TRANSITIONS } from "./types.js";
 import type { Logger } from "./log.js";
 
@@ -451,6 +451,31 @@ export class StateManager {
     if (!this.state.adb_hosts) this.state.adb_hosts = {};
     if (this.state.adb_hosts[name] === host) return;
     this.state.adb_hosts[name] = host;
+    this.persist();
+  }
+
+  // -- Display labels --------------------------------------------------------
+
+  /** Dashboard display labels of one kind (real name → label). */
+  getDisplayLabels(kind: DisplayLabelKind): Record<string, string> {
+    return this.state.display_labels?.[kind] ?? {};
+  }
+
+  /**
+   * Set or clear (null / blank) the dashboard label of a session or adb
+   * device. A label equal to the real name is stored as no label.
+   */
+  setDisplayLabel(kind: DisplayLabelKind, name: string, label: string | null): void {
+    const clean = label?.trim() ?? "";
+    const labels = { ...(this.state.display_labels?.[kind] ?? {}) };
+    if (!clean || clean === name) {
+      if (!(name in labels)) return;
+      delete labels[name];
+    } else {
+      if (labels[name] === clean) return;
+      labels[name] = clean;
+    }
+    this.state.display_labels = { ...(this.state.display_labels ?? {}), [kind]: labels };
     this.persist();
   }
 

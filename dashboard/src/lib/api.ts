@@ -632,6 +632,14 @@ export async function adbReconnect(name: string): Promise<{ ok: boolean; message
 }
 
 /** Move an online configured device onto port 5555 (`adb tcpip 5555` + connect). */
+/**
+ * Set (or clear with null/"") the dashboard display name of a session or a
+ * configured adb device. Only what the dashboard shows changes.
+ */
+export async function setDisplayLabel(kind: "session" | "adb", name: string, label: string | null): Promise<void> {
+  await checkedPost(`/api/label/${kind}/${encodeURIComponent(name)}`, JSON.stringify({ label }));
+}
+
 export async function adbPinPort(name: string): Promise<{ ok: boolean; message?: string }> {
   try {
     const res = await fetch(`/api/adb/pin-port/${encodeURIComponent(name)}`, { method: "POST" });

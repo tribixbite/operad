@@ -46,6 +46,8 @@ export interface SessionState {
    * the session has no associated user-facing Android app.
    */
   launch_package?: string | null;
+  /** Display name given in the dashboard (state.json); null when none. tmux/CLI keep `name`. */
+  label?: string | null;
 }
 
 /** Phantom process count (informational — killer is disabled) */
@@ -154,6 +156,31 @@ export interface AdbExpectedDevice {
   icon: AdbDeviceIconKind;
   /** Missing devices with a port: did the port accept TCP? null = not probed. */
   reachable: boolean | null;
+  /** State on its own (configured) server; "missing" while `status` is online = reachable only via another server. */
+  ownStatus: "online" | "unauthorized" | "offline" | "missing";
+  /** Name given in the dashboard, null when none (tiles show `name`). */
+  label: string | null;
+  /** Who is using it, from its /sdcard/agent-sharing.md; null when never read. */
+  sharing: AdbSharingStatus | null;
+}
+
+/** An open OUT in a device's agent-sharing.md (src/agent-sharing.ts). */
+export interface AdbSharingHold {
+  holder: string;
+  since: string | null;
+  until: string | null;
+  note: string;
+  stale: boolean;
+}
+
+/** Parsed /sdcard/agent-sharing.md of a test device. */
+export interface AdbSharingStatus {
+  /** in-use | stale (only abandoned-looking checkouts open) | free | none (no OUT/IN lines) */
+  state: "in-use" | "stale" | "free" | "none";
+  holds: AdbSharingHold[];
+  last: { kind: "OUT" | "IN"; holder: string; at: string | null; until: string | null; note: string } | null;
+  header: string | null;
+  events: number;
 }
 
 /** Live details of an online test device (GET /api/adb/device/:name). */

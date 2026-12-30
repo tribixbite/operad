@@ -7,9 +7,14 @@
    * pins it to the fixed port so reconnects keep working. Tapping a tile
    * opens a panel with the device's address, serials, Android version,
    * battery/charging and screen state, read live while it is open.
+   *
+   * A device online only through another adb server (e.g. the shared 5037,
+   * not its own 5038) is amber: tools using its server cannot reach it.
+   * Who is using a device comes from its /sdcard/agent-sharing.md (OUT/IN
+   * lines). Tiles can be given a display name; the config name stays.
    */
-  import { fetchAdbOverview, fetchAdbDevice, adbConnect, adbDisconnectDevice, adbReconnect, adbPinPort } from "$lib/api";
-  import type { AdbDevice, AdbDeviceDetails, AdbExpectedDevice } from "$lib/types";
+  import { fetchAdbOverview, fetchAdbDevice, adbConnect, adbDisconnectDevice, adbReconnect, adbPinPort, setDisplayLabel } from "$lib/api";
+  import type { AdbDevice, AdbDeviceDetails, AdbExpectedDevice, AdbSharingStatus } from "$lib/types";
   import AdbDeviceIcon from "./AdbDeviceIcon.svelte";
 
   let devices: AdbDevice[] = $state([]);
@@ -29,6 +34,55 @@
   let details: AdbDeviceDetails | null = $state(null);
   let detailsLoading = $state(false);
   let detailsError: string | null = $state(null);
+  /** Hardware serial is masked until asked for (screenshots get shared). */
+  let showSerial = $state(false);
+  /** Rename box open for the panel's device, and its draft text. */
+  let renaming = $state(false);
+  let labelDraft = $state("");
+  let labelSaving = $state(false);
+
+  /** Name a tile shows: the dashboard label, else the config name. */
+  const shown = (d: AdbExpectedDevice) => d.label ?? d.name;
+
+  function startRename(d: AdbExpectedDevice) {
+    labelDraft = d.label ?? d.name;
+    renaming = true;
+  }
+
+  async function saveLabel(d: AdbExpectedDevice, label: string | null) {
+    labelSaving = true;
+    try {
+      await setDisplayLabel("adb", d.name, label);
+      renaming = false;
+      await refresh();
+    } catch (err) {
+      error = `Rename failed: ${(err as Error).message}`;
+    } finally {
+      labelSaving = false;
+    }
+  }
+
+  /** "12 min ago" / "3 h ago" / "2 d ago" for an ISO time. */
+  function ago(iso: string | null): string {
+    if (!iso) return "?";
+    const min = Math.round((Date.now() - Date.parse(iso)) / 60_000);
+    if (min < 1) return "just now";
+    if (min < 60) return `${min} min ago`;
+    if (min < 48 * 60) return `${Math.round(min / 60)} h ago`;
+    return `${Math.round(min / 1440)} d ago`;
+  }
+
+  /** One line for the panel's "In use" row. */
+  function sharingText(sh: AdbSharingStatus): string {
+    const open = sh.holds.filter((h) => !h.stale);
+    if (open.length) {
+      return open.map((h) => `${h.holder} since ${ago(h.since)}${h.until ? ` (until ${new Date(h.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : ""}`).join("; ");
+    }
+    if (sh.state === "in-use" && sh.header) return sh.header;
+    if (sh.state === "stale") return `free? ${sh.holds.map((h) => h.holder).join(", ")} checked out ${ago(sh.holds.at(-1)?.since ?? null)} and never back in`;
+    if (sh.state === "free") return sh.last ? `free · last ${sh.last.kind} ${sh.last.holder}, ${ago(sh.last.at)}` : "free";
+    return "no OUT/IN lines in /sdcard/agent-sharing.md";
+  }
 
   async function loadDetails(name: string) {
     detailsLoading = true;
@@ -52,6 +106,8 @@
     openName = name;
     details = null;
     detailsError = null;
+    showSerial = false;
+    renaming = false;
     void loadDetails(name);
   }
 
@@ -154,6 +210,15 @@
   function tileState(d: AdbExpectedDevice): { tone: "up" | "warn" | "down"; text: string; detail: string } {
     switch (d.status) {
       case "online":
+        if (d.ownStatus !== "online") {
+          // Reachable, but not through the server its tools use: amber.
+          const via = d.servers.filter((p) => p !== d.server);
+          return {
+            tone: "warn",
+            text: via.includes(5037) ? "shared only" : `not on ${d.server}`,
+            detail: `${d.serial} is online on adb server ${via.join(", ")} but ${d.ownStatus} on its own server ${d.server}; ↻ connects it there`,
+          };
+        }
         return { tone: "up", text: "online", detail: `${d.serial} on adb server ${d.servers.join(", ")}` };
       case "unauthorized":
         return { tone: "warn", text: "unauthorized", detail: `${d.serial}: accept the RSA key prompt on the device` };
@@ -186,7 +251,10 @@
   const onlineDevices = $derived(devices.filter((d) => d.state === "device" && !tiledSerials.has(d.serial)));
   const offlineDevices = $derived(devices.filter((d) => d.state !== "device" && !tiledSerials.has(d.serial)));
   const connected = $derived(devices.some((d) => d.state === "device"));
-  const upCount = $derived(expected.filter((e) => e.status === "online").length);
+  /** Fully up: online on the device's own server. */
+  const upCount = $derived(expected.filter((e) => e.status === "online" && e.ownStatus === "online").length);
+  /** Online, but only through another server. */
+  const warnCount = $derived(expected.filter((e) => e.status === "online" && e.ownStatus !== "online").length);
 </script>
 
 <div class="card compact-card">
@@ -198,8 +266,9 @@
         <span
           class="summary"
           class:summary-ok={upCount === expected.length}
-          class:summary-bad={upCount < expected.length}
-          title="{upCount} of {expected.length} test devices online"
+          class:summary-warn={upCount < expected.length && upCount + warnCount === expected.length}
+          class:summary-bad={upCount + warnCount < expected.length}
+          title="{upCount} of {expected.length} test devices online on their own adb server{warnCount ? `, ${warnCount} only through another server` : ''}"
         >{upCount}/{expected.length}</span>
       {/if}
     </span>
@@ -244,14 +313,17 @@
           aria-expanded={openName === d.name}
           onclick={() => toggleOpen(d.name)}
           onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleOpen(d.name); } }}
-          title="{d.name}{d.model ? ` (${d.model})` : ''}: {t.detail}{reconnectMsg[d.name] ? ` — ${reconnectMsg[d.name]}` : ''}"
+          title="{shown(d)}{d.label ? ` [${d.name}]` : ''}{d.model ? ` (${d.model})` : ''}: {t.detail}{d.sharing?.state === 'in-use' ? ` — in use: ${sharingText(d.sharing)}` : ''}{reconnectMsg[d.name] ? ` — ${reconnectMsg[d.name]}` : ''}"
         >
           <span class="tile-icon">
             <AdbDeviceIcon kind={d.icon} />
             <span class="status-pip" aria-hidden="true"></span>
           </span>
-          <span class="tile-name">{d.name}</span>
+          <span class="tile-name">{shown(d)}</span>
           <span class="tile-status">{t.text}</span>
+          {#if d.sharing?.state === "in-use"}
+            <span class="use-badge" aria-label="checked out in agent-sharing.md">in use</span>
+          {/if}
           {#if t.tone !== "up"}
             <button
               class="tile-btn"
@@ -276,9 +348,28 @@
       {@const d = openDevice}
       <div class="detail" aria-live="polite">
         <div class="detail-head">
-          <span class="detail-name">{d.name}</span>
-          <span class="detail-state tone-text-{tileState(d).tone}">{tileState(d).text}</span>
-          {#if detailsLoading}<span class="detail-dim">reading…</span>{/if}
+          {#if renaming}
+            <form class="rename-form" onsubmit={(e) => { e.preventDefault(); void saveLabel(d, labelDraft); }}>
+              <input
+                class="rename-input"
+                bind:value={labelDraft}
+                maxlength="40"
+                aria-label="Display name for {d.name}"
+                disabled={labelSaving}
+              />
+              <button class="detail-btn" type="submit" disabled={labelSaving}>{labelSaving ? "…" : "save"}</button>
+              {#if d.label}
+                <button class="detail-btn" type="button" disabled={labelSaving} onclick={() => void saveLabel(d, null)} title="Show the config name ({d.name}) again">reset</button>
+              {/if}
+              <button class="detail-btn" type="button" onclick={() => (renaming = false)}>cancel</button>
+            </form>
+          {:else}
+            <span class="detail-name">{shown(d)}</span>
+            {#if d.label}<span class="detail-dim" title="Name in the config">{d.name}</span>{/if}
+            <button class="detail-btn" onclick={() => startRename(d)} aria-label="Rename {shown(d)}" title="Change the name shown here (the config name stays {d.name})">rename</button>
+            <span class="detail-state tone-text-{tileState(d).tone}">{tileState(d).text}</span>
+            {#if detailsLoading}<span class="detail-dim">reading…</span>{/if}
+          {/if}
           <button class="detail-close" onclick={() => (openName = null)} aria-label="Close details">×</button>
         </div>
         <dl class="detail-grid">
@@ -287,6 +378,19 @@
             {d.host}{d.listedPort ? `:${d.listedPort}` : d.port ? `:${d.port}` : ""}
             {#if d.host !== d.configuredHost}<span class="detail-dim"> (config: {d.configuredHost})</span>{/if}
           </dd>
+          {#if d.sharing}
+            <dt>In use</dt>
+            <dd class="sharing-{d.sharing.state}">
+              {sharingText(d.sharing)}
+              {#if d.sharing.state === "in-use" && d.sharing.holds.find((h) => !h.stale)?.note}
+                <span class="detail-dim"> — {d.sharing.holds.find((h) => !h.stale)?.note}</span>
+              {/if}
+            </dd>
+          {/if}
+          {#if d.status === "online" && d.ownStatus !== "online"}
+            <dt>Server</dt>
+            <dd class="tone-text-warn">{d.ownStatus} on its own server {d.server}; reachable through {d.servers.filter((p) => p !== d.server).join(", ")}</dd>
+          {/if}
           {#if details?.screen}
             <dt>Screen</dt>
             <dd class="screen-{details.screen}">{details.screen}{details.wakefulness ? ` · ${details.wakefulness.toLowerCase()}` : ""}</dd>
@@ -300,7 +404,17 @@
           <dt>adb</dt>
           <dd>{d.serial ?? "not listed"}{d.servers.length ? ` · server ${d.servers.join(", ")}` : ""} <span class="detail-dim">(uses {d.server})</span></dd>
           <dt>Serial</dt>
-          <dd>{details?.hwSerial ?? d.hwSerial ?? "—"}</dd>
+          <dd>
+            {#if !(details?.hwSerial ?? d.hwSerial)}
+              —
+            {:else if showSerial}
+              {details?.hwSerial ?? d.hwSerial}
+              <button class="detail-btn" onclick={() => (showSerial = false)}>hide</button>
+            {:else}
+              <span class="detail-dim" aria-label="hidden">••••••••</span>
+              <button class="detail-btn" onclick={() => (showSerial = true)}>show</button>
+            {/if}
+          </dd>
           <dt>Model</dt>
           <dd>{details ? [details.manufacturer, details.model].filter(Boolean).join(" ") || "—" : (d.model ?? "—")}</dd>
           {#if details?.android}
@@ -459,6 +573,7 @@
   }
   .summary-ok { color: var(--accent-green); background: rgba(80, 200, 120, 0.12); }
   .summary-bad { color: var(--accent-red); background: rgba(255, 80, 80, 0.14); }
+  .summary-warn { color: var(--accent-yellow); background: rgba(210, 153, 34, 0.14); }
 
   /* One tile per configured test device; wraps to fill the card width. */
   .tiles {
@@ -582,6 +697,44 @@
   .detail-grid dd { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .detail-dim { color: var(--text-muted); }
   .detail-err { color: var(--accent-red); margin-top: 0.25rem; }
+  /* "in use" pill on a tile checked out in its agent-sharing.md. */
+  .use-badge {
+    font-size: 0.5rem;
+    line-height: 1;
+    padding: 0.125rem 0.3125rem;
+    border-radius: 0.25rem;
+    color: var(--accent-blue, #58a6ff);
+    background: rgba(88, 166, 255, 0.14);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .sharing-in-use { color: var(--accent-blue, #58a6ff); }
+  .sharing-stale { color: var(--accent-yellow); }
+  .sharing-free { color: var(--text-secondary); }
+  .sharing-none { color: var(--text-muted); }
+  .detail-btn {
+    border: none;
+    border-radius: 0.25rem;
+    padding: 0.1875rem 0.5rem;
+    min-height: 1.5rem;
+    font-size: 0.625rem;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .detail-btn:hover { background: rgba(255, 255, 255, 0.14); color: var(--text-primary); }
+  .detail-btn:disabled { opacity: 0.5; cursor: default; }
+  .rename-form { display: flex; align-items: center; gap: 0.375rem; flex: 1; min-width: 0; }
+  .rename-input {
+    flex: 1;
+    min-width: 0;
+    padding: 0.25rem 0.375rem;
+    border-radius: 0.25rem;
+    border: 1px solid var(--border-dim, rgba(255,255,255,0.15));
+    background: var(--bg-primary, #0d0d10);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+  }
   .tone-text-up { color: var(--accent-green); }
   .tone-text-warn { color: var(--accent-yellow); }
   .tone-text-down { color: var(--accent-red); }

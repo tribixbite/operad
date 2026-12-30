@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added — who is using a test device; amber tiles; rename
+
+- Device tiles read each online device's `/sdcard/agent-sharing.md` (the
+  OUT/IN log agents keep on shared test phones, both line formats in use) and
+  show **in use** while a checkout is open; the panel names the holder, since
+  when and the note. Checkouts past their `until`, or 12 h old without one,
+  count as stale, not in use.
+- A device online only through another adb server (the shared 5037, not its
+  own 5038) is amber instead of green, and the header count no longer counts
+  it as up. `GET /api/adb` entries gain `ownStatus`, `label` and `sharing`.
+- The hardware serial in the device panel is hidden until **show** is tapped.
+- **rename** on device panels and expanded session rows sets a dashboard
+  display name (`POST /api/label/:kind/:name`, kept in `state.json`
+  `display_labels`); tmux, the CLI and the config keep the real name.
+
 ### Fixed — agent switches inside a session went unnoticed
 
 - Claude Code on Termux runs as `bun-termux --dangerously-skip-permissions`

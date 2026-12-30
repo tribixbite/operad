@@ -126,6 +126,56 @@ describe("AdbDirectory", () => {
     expect(adb.calls).toEqual([]);
   });
 
+  test("sharing: reads agent-sharing.md of online devices through a live server, cached for SHARING_TTL_MS", async () => {
+    let now = 5_000;
+    const calls: string[] = [];
+    const file = "| OUT | Bench (agent) | 2026-12-30 06:00 EST | run |";
+    const run: AdbRunner = async (server, args) => {
+      calls.push(`${server} ${args.join(" ")}`);
+      if (args.includes("getprop")) return args[1] === "203.0.113.55:5555" ? "TESTSERIAL01" : "TESTSERIAL02";
+      if (args[2] === "shell" && args[3].startsWith("cat ")) return args[1] === "203.0.113.55:5555" ? file : "@@nofile";
+      return "";
+    };
+    const { dir } = directory([
+      // Note10+ online on its own server 5038; Saga only on the shared 5037.
+      { server: 5037, devices: [row("203.0.113.83:5555", "device", { transportId: "2" })] },
+      { server: 5038, devices: [row("203.0.113.55:5555", "device", { transportId: "1" })] },
+    ], run, { now: () => now });
+    const { statuses } = await dir.overview([note, saga]);
+    expect(statuses.map((s) => [s.name, s.status, s.ownStatus])).toEqual([["Note10+", "online", "online"], ["Saga", "online", "missing"]]);
+
+    const first = await dir.sharing(statuses);
+    expect(first["Note10+"]).toMatchObject({ state: "in-use", holds: [{ holder: "Bench (agent)" }] });
+    expect(first.Saga).toMatchObject({ state: "none" });
+    expect(calls).toContain(`5038 -s 203.0.113.55:5555 shell cat /sdcard/agent-sharing.md 2>/dev/null || echo @@nofile`);
+    expect(calls.some((c) => c.startsWith("5037 -s 203.0.113.83:5555 shell cat"))).toBe(true);
+
+    const reads = () => calls.filter((c) => c.includes(" shell cat ")).length;
+    await dir.sharing(statuses);
+    expect(reads()).toBe(2);
+    now += 60_000;
+    await dir.sharing(statuses);
+    expect(reads()).toBe(4);
+  });
+
+  test("sharing: a failed read keeps the last answer; offline devices are not asked", async () => {
+    let fail = false;
+    const run: AdbRunner = async (_server, args) => {
+      if (args.includes("getprop")) return "TESTSERIAL01";
+      if (args[2] === "shell") return fail ? "" : "STATUS: FREE";
+      return "";
+    };
+    let now = 0;
+    const { dir } = directory([{ server: 5038, devices: [row("203.0.113.55:5555", "device", { transportId: "1" })] }], run, { now: () => now });
+    const { statuses } = await dir.overview([note]);
+    expect((await dir.sharing(statuses))["Note10+"].state).toBe("free");
+    fail = true;
+    now += 120_000;
+    expect((await dir.sharing(statuses))["Note10+"].state).toBe("free");
+    const offline = statuses.map((s) => ({ ...s, status: "offline" as const }));
+    expect((await dir.sharing(offline))["Note10+"].state).toBe("free");
+  });
+
   test("searchSubnets covers configured and remembered hosts plus adb.scan_subnets", () => {
     const { dir, hosts } = directory([], fakeAdb({}).run, { subnets: ["198.51.100.0/24"] });
     hosts.Saga = "192.0.2.243";

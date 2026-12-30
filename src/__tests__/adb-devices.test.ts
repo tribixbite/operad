@@ -250,6 +250,30 @@ describe("RestHandler /api/adb with [[adb.device]]", () => {
     expect(res.data).toMatchObject({ ok: true, details: null, device: { name: "Lab phone", status: "missing", host: "203.0.113.7" } });
   });
 
+  test("labels: overview carries the adb label; POST validates kind, name and length; blank clears", async () => {
+    const post = (path: string, body: unknown) => h.handleDashboardApi("POST", path, typeof body === "string" ? body : JSON.stringify(body));
+    expect((await h.handleDashboardApi("GET", "/api/label/adb/Lab%20phone", "")).status).toBe(405);
+    expect((await post("/api/label/nope/Lab%20phone", { label: "x" })).status).toBe(400);
+    expect((await post("/api/label/adb/nope", { label: "x" })).status).toBe(404);
+    expect((await post("/api/label/adb/Lab%20phone", { label: 5 })).status).toBe(400);
+    expect((await post("/api/label/adb/Lab%20phone", "{bad")).status).toBe(400);
+    expect((await post("/api/label/adb/Lab%20phone", { label: "x".repeat(41) })).status).toBe(400);
+
+    const ok = await post("/api/label/adb/Lab%20phone", { label: " Bench phone " });
+    expect(ok).toMatchObject({ status: 200, data: { ok: true, label: "Bench phone" } });
+    expect(fc.state.getDisplayLabels("adb")).toEqual({ "Lab phone": "Bench phone" });
+    const overview = (await h.handleDashboardApi("GET", "/api/adb", "")).data as { expected: Array<{ name: string; label: string | null; sharing: unknown; ownStatus: string }> };
+    expect(overview.expected.map((e) => [e.name, e.label, e.sharing, e.ownStatus])).toEqual([
+      ["Lab phone", "Bench phone", null, "missing"],
+      ["Rotating tab", null, null, "missing"],
+    ]);
+
+    expect((await post("/api/label/adb/Lab%20phone", { label: "" })).status).toBe(200);
+    expect(fc.state.getDisplayLabels("adb")).toEqual({});
+    // Sessions: unknown names are refused.
+    expect((await post("/api/label/session/ghost", { label: "x" })).status).toBe(404);
+  });
+
   test("pin-port: POST only, configured names only, refuses a device that is not online", async () => {
     expect((await h.handleDashboardApi("GET", "/api/adb/pin-port/Lab%20phone", "")).status).toBe(405);
     expect((await h.handleDashboardApi("POST", "/api/adb/pin-port/nope", "")).status).toBe(404);

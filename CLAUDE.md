@@ -57,6 +57,8 @@ src/
                             servers, TCP reachability probe, device-icon inference
   adb-directory.ts        — Finds [[adb.device]]s by hardware serial (cached getprop per
                             transport), remembers addresses, /24 search, device details
+  agent-sharing.ts        — Parses a test device's /sdcard/agent-sharing.md OUT/IN log
+                            (table rows + log lines) into in-use / stale / free
   adb-reconnect.ts        — Periodic reattach of [[adb.device]]s missing/offline on
                             their configured server (probe first, per-device backoff)
   soft-restart.ts         — Detects an attached/orphaned session cgroup; framework soft

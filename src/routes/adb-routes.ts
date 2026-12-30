@@ -21,6 +21,15 @@ import {
   type AdbServerListing,
 } from "../adb-devices.js";
 import type { AdbExpectedDevice } from "../types.js";
+import type { SharingStatus } from "../agent-sharing.js";
+
+/** A configured device as GET /api/adb returns it. */
+export interface AdbOverviewDevice extends AdbExpectedDeviceStatus {
+  /** Name the user gave it in the dashboard, null when none. */
+  label: string | null;
+  /** Who is using it, from its /sdcard/agent-sharing.md; null when never read. */
+  sharing: SharingStatus | null;
+}
 
 /** `adb [-P server] <args…>` — plain `adb` for the shared server. */
 function adbArgs(server: number, args: string[]): string[] {
@@ -59,11 +68,16 @@ export class AdbRoutes {
    * attributes) plus the status of every configured `[[adb.device]]`
    * (`expected`), probed over TCP when no server lists it.
    */
-  async getAdbOverview(): Promise<{ devices: AdbListedDevice[]; expected: AdbExpectedDeviceStatus[] }> {
+  async getAdbOverview(): Promise<{ devices: AdbListedDevice[]; expected: AdbOverviewDevice[] }> {
     const configured = this.ctx.config.adb.devices ?? [];
     const { listings, statuses } = await this.ctx.adbDirectory.overview(configured);
+    const sharing = await this.ctx.adbDirectory.sharing(statuses);
+    const labels = this.ctx.state.getDisplayLabels("adb");
     const shared = listings.find((l) => l.server === DEFAULT_ADB_SERVER)?.devices ?? [];
-    return { devices: shared, expected: statuses };
+    return {
+      devices: shared,
+      expected: statuses.map((s) => ({ ...s, label: labels[s.name] ?? null, sharing: sharing[s.name] ?? null })),
+    };
   }
 
   /** List every server a device could be on and match just that device. */

@@ -583,6 +583,12 @@ export function isSdkBridgeAllowed(sb: Switchboard): boolean {
   return sb.all && sb.sdkBridge;
 }
 
+/** What a dashboard display label names: a session or an `[[adb.device]]`. */
+export type DisplayLabelKind = "session" | "adb";
+
+/** Longest display label the dashboard accepts. */
+export const MAX_DISPLAY_LABEL = 40;
+
 /** Full persisted state */
 export interface TmxState {
   /** Schema version for forward-compat migrations (added v0.4.0) */
@@ -632,6 +638,12 @@ export interface TmxState {
    * its hardware serial: a phone DHCP moved is looked for there first.
    */
   adb_hosts?: Record<string, string>;
+  /**
+   * Display names the user gave in the dashboard, keyed by the real name.
+   * Only what the dashboard shows changes: tmux sessions, the config, IPC
+   * and the CLI keep using the real name.
+   */
+  display_labels?: Partial<Record<DisplayLabelKind, Record<string, string>>>;
   /**
    * Projects the user has deliberately closed, keyed by absolute project
    * path, valued with the ISO time of the close.

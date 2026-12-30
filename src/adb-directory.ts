@@ -35,6 +35,7 @@ import {
   type AdbServerListing,
 } from "./adb-devices.js";
 import type { AdbExpectedDevice } from "./types.js";
+import { SHARING_FILE, parseSharingFile, type SharingStatus } from "./agent-sharing.js";
 
 /** How long a host found to be some other device is left out of searches. */
 export const FOREIGN_TTL_MS = 6 * 60 * 60_000;
@@ -42,6 +43,8 @@ export const FOREIGN_TTL_MS = 6 * 60 * 60_000;
 const MAX_SEARCH_CONNECTS = 24;
 /** Parallel TCP probes during a search. */
 const SEARCH_PROBE_CONCURRENCY = 64;
+/** How long a read agent-sharing.md is reused before the device is asked again. */
+export const SHARING_TTL_MS = 60_000;
 
 /** Runs `adb [-P server] <args>`; resolves combined output (never rejects). */
 export type AdbRunner = (server: number, args: string[], timeoutMs: number) => Promise<string>;
@@ -96,6 +99,8 @@ export class AdbDirectory {
   private hwSerials = new Map<string, string>();
   /** host → when it was found to be a device we are not looking for */
   private foreign = new Map<string, number>();
+  /** device name → last read of its agent-sharing.md */
+  private sharingCache = new Map<string, { at: number; status: SharingStatus }>();
   readonly adb: AdbRunner;
   private readonly list: (server: number) => AdbServerListing;
   private readonly probe: (host: string, port: number) => Promise<boolean>;
@@ -247,6 +252,41 @@ export class AdbDirectory {
       remaining = remaining.filter((d) => d !== dev);
     }
     return found;
+  }
+
+  /**
+   * Who is using each online device, from its /sdcard/agent-sharing.md.
+   * One `adb shell cat` per device, reused for SHARING_TTL_MS; a device
+   * that cannot be read keeps its last answer (or has none). Offline and
+   * missing devices are left out: the file cannot be read.
+   */
+  async sharing(statuses: readonly AdbExpectedDeviceStatus[]): Promise<Record<string, SharingStatus>> {
+    const now = this.now();
+    const out: Record<string, SharingStatus> = {};
+    await Promise.all(statuses.map(async (s) => {
+      const cached = this.sharingCache.get(s.name);
+      if (s.status !== "online" || !s.serial) {
+        if (cached) out[s.name] = cached.status;
+        return;
+      }
+      if (cached && now - cached.at < SHARING_TTL_MS) {
+        out[s.name] = cached.status;
+        return;
+      }
+      // Through a server that lists it online: its own when it can.
+      const via = s.ownStatus === "online" ? s.server : (s.servers.find((p) => p !== s.server) ?? s.server);
+      // `|| echo` marks a missing file, so it is not mistaken for an adb error.
+      const text = await this.adb(via, ["-s", s.serial, "shell", `cat ${SHARING_FILE} 2>/dev/null || echo @@nofile`], 6000);
+      // No output at all is a timeout (the adb call was killed), not an empty file.
+      if (text === "" || (/^error:|^adb: /m.test(text) && !text.includes("@@nofile"))) {
+        if (cached) out[s.name] = cached.status;
+        return;
+      }
+      const status = parseSharingFile(text.replace(/@@nofile\s*$/, ""), now);
+      this.sharingCache.set(s.name, { at: now, status });
+      out[s.name] = status;
+    }));
+    return out;
   }
 
   /**

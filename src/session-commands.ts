@@ -72,6 +72,7 @@ export class SessionCommands {
   /** Status command — return session states and daemon info */
   cmdStatus(name?: string): IpcResponse {
     const state = this.ctx.state.getState();
+    const sessionLabels = this.ctx.state.getDisplayLabels("session");
 
     if (name) {
       const resolved = this.ctx.resolveName(name);
@@ -138,6 +139,7 @@ export class SessionCommands {
           : [],
         sessions: Object.values(state.sessions).map((s) => {
           const cfg = this.ctx.config.sessions.find((c) => c.name === s.name);
+          const label = sessionLabels[s.name] ?? null;
           return {
             ...s,
             type: cfg?.type ?? "daemon",
@@ -165,6 +167,9 @@ export class SessionCommands {
             // app" button should fire. Surfaces here so the UI can decide
             // whether to render the icon without re-fetching config.
             launch_package: cfg?.launch_package ?? null,
+            // Display name the user gave it in the dashboard (state.json
+            // display_labels); tmux, IPC and the CLI keep using `name`.
+            label,
           };
         }),
       },

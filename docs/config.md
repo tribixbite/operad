@@ -293,7 +293,24 @@ first (the tile's **5555** button, or a cron job such as termux-tools'
 configured one if it differs), adb serial and servers, hardware serial, model,
 Android version, display size, battery level with charging state and source,
 and whether the screen is on, off or dozing. It is read live
-(`GET /api/adb/device/:name`) every 10 s while open.
+(`GET /api/adb/device/:name`) every 10 s while open. The hardware serial is
+masked until **show** is tapped. **rename** gives the tile a display name
+(kept in `state.json`; the `name` in the config stays the key). Sessions have
+the same **rename** button at the top of their expanded row.
+
+**Who is using it.** Agents sharing the test devices check them OUT and back
+IN by appending lines to `/sdcard/agent-sharing.md` on the device (table rows
+`| OUT | holder | 2026-12-22 08:50 EST | note |` or log lines
+`- 2026-12-18T12:17:43Z OUT holder until <ISO>: note`). operad reads the file
+of each online device at most once a minute; a tile with an open checkout
+shows **in use**, and the panel's *In use* row names the holder, since when
+and the note. A checkout past its `until`, or 12 h old without one, is shown
+as stale instead of in use.
+
+**Amber tiles.** A device online only through another adb server — typically
+attached to the shared 5037 but not to its own `server` (5038) — is amber
+("shared only"): tools that use its server cannot reach it. ↻ connects it on
+its own server; the auto-reconnect loop does the same.
 
 A device that is online on a rotating wireless-debugging port (anything but
 5555) shows a **5555** button instead. It runs `adb -s <serial> tcpip 5555`,

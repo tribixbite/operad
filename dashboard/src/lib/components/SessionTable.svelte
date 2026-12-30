@@ -2,7 +2,7 @@
   import {
     startSession, stopSession, restartSession, goSession,
     openTab, closeSession, suspendSession, resumeSession, unfreezeSession,
-    fetchSdkStatus, launchApp, forceCleanupSession, setSessionAutostart,
+    fetchSdkStatus, launchApp, forceCleanupSession, setSessionAutostart, setDisplayLabel,
   } from "$lib/api";
   import { store, refreshStatus } from "$lib/store.svelte";
   import type { DaemonStatus, SessionState, SdkBridgeStatus } from "$lib/types";
@@ -23,6 +23,27 @@
   let sessionFilter = $state("");
   /** SDK bridge status (which session is LIVE) */
   let sdkStatus: SdkBridgeStatus | null = $state(null);
+  /** Session whose rename box is open (in its expanded row), and the draft. */
+  let renamingSession: string | null = $state(null);
+  let labelDraft = $state("");
+  let labelSaving = $state(false);
+
+  /**
+   * Save (or clear with null) a session's dashboard display name. Only the
+   * dashboard shows it: tmux, the CLI and the config keep the real name.
+   */
+  async function saveSessionLabel(name: string, label: string | null) {
+    labelSaving = true;
+    try {
+      await setDisplayLabel("session", name, label);
+      renamingSession = null;
+      await refreshStatus();
+    } catch (err) {
+      actionError = `Rename failed for ${name}: ${(err as Error).message}`;
+    } finally {
+      labelSaving = false;
+    }
+  }
 
   /** Poll SDK status periodically */
   $effect(() => {
@@ -48,7 +69,7 @@
   const filteredSessions = $derived.by(() => {
     if (!sessionFilter) return allSessions;
     const q = sessionFilter.toLowerCase();
-    return allSessions.filter((s) => s.name.toLowerCase().includes(q));
+    return allSessions.filter((s) => s.name.toLowerCase().includes(q) || (s.label ?? "").toLowerCase().includes(q));
   });
 
   /** Inactive sort mode — chronological keeps recent activity first; alphabetical sorts by name. */
@@ -305,10 +326,10 @@
         <button
           class="session-name"
           onclick={(e) => handleOpenTab(e, session.name, session.launch_package)}
-          title={session.launch_package
+          title={(session.label ? `${session.name} — ` : "") + (session.launch_package
             ? `Show ${session.name} on screen (launches ${session.launch_package})`
-            : "Open in Termux tab"}
-        >{session.name}</button>
+            : "Open in Termux tab")}
+        >{session.label ?? session.name}</button>
         <!--
           Runtime badge — only shown for non-claude agents so the row stays
           uncluttered on the dominant case. session.type is one of
@@ -399,6 +420,26 @@
   </tr>
   {#if expandedSession === session.name}
     <tr><td colspan="3" class="td-expand">
+      <div class="rename-row">
+        {#if renamingSession === session.name}
+          <form class="rename-form" onsubmit={(e) => { e.preventDefault(); void saveSessionLabel(session.name, labelDraft); }}>
+            <input class="rename-input" bind:value={labelDraft} maxlength="40" aria-label="Display name for {session.name}" disabled={labelSaving} />
+            <button class="rename-btn" type="submit" disabled={labelSaving}>{labelSaving ? "…" : "save"}</button>
+            {#if session.label}
+              <button class="rename-btn" type="button" disabled={labelSaving} onclick={() => void saveSessionLabel(session.name, null)}>reset</button>
+            {/if}
+            <button class="rename-btn" type="button" onclick={() => (renamingSession = null)}>cancel</button>
+          </form>
+        {:else}
+          <span class="rename-name">{session.label ?? session.name}</span>
+          {#if session.label}<span class="rename-real" title="tmux / CLI name">{session.name}</span>{/if}
+          <button
+            class="rename-btn"
+            onclick={() => { labelDraft = session.label ?? session.name; renamingSession = session.name; }}
+            title="Change the name shown in the dashboard (tmux and the CLI keep {session.name})"
+          >rename</button>
+        {/if}
+      </div>
       {#if session.last_output}
         <pre class="pane-output">{session.last_output}</pre>
       {/if}
@@ -896,4 +937,32 @@
     .claude-badge { font-size: 0.5rem; padding: 0.0625rem 0.25rem; }
     .pane-output { font-size: 0.5625rem; max-height: 3.5rem; padding: 0.25rem 0.375rem; }
   }
+  /* Rename row at the top of an expanded session. */
+  .rename-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.25rem 0 0.375rem; font-size: 0.75rem; }
+  .rename-name { color: var(--text-primary); font-weight: 600; }
+  .rename-real { color: var(--text-muted); font-size: 0.6875rem; }
+  .rename-form { display: flex; align-items: center; gap: 0.375rem; flex: 1; min-width: 0; }
+  .rename-input {
+    flex: 1;
+    min-width: 0;
+    max-width: 18rem;
+    padding: 0.25rem 0.375rem;
+    border-radius: 0.25rem;
+    border: 1px solid var(--border-dim, rgba(255,255,255,0.15));
+    background: var(--bg-primary, #0d0d10);
+    color: var(--text-primary);
+    font-size: 0.75rem;
+  }
+  .rename-btn {
+    border: none;
+    border-radius: 0.25rem;
+    padding: 0.1875rem 0.5rem;
+    min-height: 1.75rem;
+    font-size: 0.6875rem;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .rename-btn:hover { background: rgba(255, 255, 255, 0.14); color: var(--text-primary); }
+  .rename-btn:disabled { opacity: 0.5; cursor: default; }
 </style>
