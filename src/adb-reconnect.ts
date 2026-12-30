@@ -22,15 +22,14 @@
  * phone.
  */
 
-import { execFile } from "node:child_process";
 import {
   DEFAULT_ADB_SERVER,
-  listAdbServer,
   matchExpectedDevices,
   probeTcp,
   reconnectTarget,
   type AdbServerListing,
 } from "./adb-devices.js";
+import { connectSucceeded, type AdbDirectory } from "./adb-directory.js";
 import type { AdbExpectedDevice } from "./types.js";
 
 /** Longest wait between attempts for one device, however often it failed. */
@@ -72,33 +71,24 @@ export function planReconnects(
   history: ReadonlyMap<string, ReconnectHistory>,
   now: number,
   intervalMs: number,
+  knownHosts: Readonly<Record<string, string>> = {},
 ): ReconnectStep[] {
   const steps: ReconnectStep[] = [];
   for (const dev of devices) {
     const server = dev.server ?? DEFAULT_ADB_SERVER;
     const own = listings.find((l) => l.server === server) ?? { server, devices: [] };
-    const status = matchExpectedDevices([dev], [own])[0];
+    const status = matchExpectedDevices([dev], [own], knownHosts)[0];
     if (status.status === "online" || status.status === "unauthorized") continue;
     const h = history.get(dev.name);
     if (h && now - h.lastAttempt < backoffMs(intervalMs, h.failures)) continue;
     steps.push({
       name: dev.name,
       server,
-      target: reconnectTarget(dev),
+      target: reconnectTarget(dev, knownHosts[dev.name] ?? dev.host),
       dropSerial: status.status === "offline" ? status.serial : null,
     });
   }
   return steps;
-}
-
-/** `adb [-P server] <args>` without blocking the daemon's event loop. */
-function runAdbAsync(adbBin: string, server: number, args: string[], timeoutMs: number): Promise<string> {
-  const full = server === DEFAULT_ADB_SERVER ? args : ["-P", String(server), ...args];
-  return new Promise((resolve) => {
-    execFile(adbBin, full, { encoding: "utf-8", timeout: timeoutMs, killSignal: "SIGKILL" }, (_err, stdout, stderr) => {
-      resolve(`${stdout ?? ""}${stderr ?? ""}`.trim());
-    });
-  });
 }
 
 /** Logger surface used here (the daemon's Logger satisfies it). */
@@ -109,16 +99,17 @@ interface ReconnectLog {
 
 /** Dependencies, injectable for tests. */
 export interface AdbReconnectDeps {
-  adbBin: string;
+  /** Lists servers (with hardware serials), remembers addresses, searches the LAN. */
+  directory: AdbDirectory;
   devices: () => readonly AdbExpectedDevice[];
   intervalMs: () => number;
+  /** Minimum time between LAN searches for devices on no server; 0 = never search. */
+  scanIntervalMs?: () => number;
   log: ReconnectLog;
   /** Called after a device on the shared server reattached (the daemon's serial cache). */
   onSharedServerChange?: () => void;
   now?: () => number;
-  list?: (server: number) => AdbServerListing;
   probe?: (host: string, port: number) => Promise<boolean>;
-  adb?: (server: number, args: string[], timeoutMs: number) => Promise<string>;
 }
 
 /** Periodic reattach loop for configured test devices. */
@@ -126,16 +117,13 @@ export class AdbAutoReconnect {
   private history = new Map<string, ReconnectHistory>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  private lastScan = Number.NEGATIVE_INFINITY;
   private readonly now: () => number;
-  private readonly list: (server: number) => AdbServerListing;
   private readonly probe: (host: string, port: number) => Promise<boolean>;
-  private readonly adb: (server: number, args: string[], timeoutMs: number) => Promise<string>;
 
   constructor(private readonly deps: AdbReconnectDeps) {
     this.now = deps.now ?? Date.now;
-    this.list = deps.list ?? ((server) => listAdbServer(deps.adbBin, server));
     this.probe = deps.probe ?? ((host, port) => probeTcp(host, port, 1500));
-    this.adb = deps.adb ?? ((server, args, t) => runAdbAsync(deps.adbBin, server, args, t));
   }
 
   /** Start the loop; the first round runs after one interval. No-op when the interval is 0. */
@@ -165,25 +153,22 @@ export class AdbAutoReconnect {
     try {
       const devices = this.deps.devices();
       if (devices.length === 0) return [];
-      const servers = [...new Set(devices.map((d) => d.server ?? DEFAULT_ADB_SERVER))];
-      const listings = servers.map((s) => {
-        try {
-          return this.list(s);
-        } catch {
-          return { server: s, devices: [] };
-        }
-      });
+      const dir = this.deps.directory;
+      // Also learns the current address of every device found by serial.
+      const listings = await dir.listings(devices);
+      dir.match(devices, listings);
       // Names no longer configured lose their history.
       for (const name of this.history.keys()) {
         if (!devices.some((d) => d.name === name)) this.history.delete(name);
       }
       // A device that is fine on its server needs no backoff any more.
       const now = this.now();
-      const steps = planReconnects(devices, listings, this.history, now, this.deps.intervalMs());
+      const known = dir.knownHosts();
+      const steps = planReconnects(devices, listings, this.history, now, this.deps.intervalMs(), known);
       const pending = new Set(steps.map((s) => s.name));
       for (const d of devices) {
         const own = listings.find((l) => l.server === (d.server ?? DEFAULT_ADB_SERVER));
-        if (!pending.has(d.name) && own && matchExpectedDevices([d], [own])[0].status === "online") {
+        if (!pending.has(d.name) && own && matchExpectedDevices([d], [own], known)[0].status === "online") {
           this.history.delete(d.name);
         }
       }
@@ -197,10 +182,10 @@ export class AdbAutoReconnect {
           this.deps.log.debug(`adb auto-reconnect: ${step.name} (${step.target}) not reachable`);
           continue;
         }
-        if (step.dropSerial) await this.adb(step.server, ["disconnect", step.dropSerial], 5000);
-        const out = await this.adb(step.server, ["connect", step.target], 10_000);
+        if (step.dropSerial) await dir.adb(step.server, ["disconnect", step.dropSerial], 5000);
+        const out = await dir.adb(step.server, ["connect", step.target], 10_000);
         const message = out.split("\n").pop() ?? "";
-        const ok = /connected to/.test(message) && !/failed|unable/i.test(message);
+        const ok = connectSucceeded(out);
         const prev = this.history.get(step.name);
         this.history.set(step.name, { lastAttempt: now, failures: ok ? 0 : (prev?.failures ?? 0) + 1 });
         if (ok) {
@@ -210,6 +195,19 @@ export class AdbAutoReconnect {
           this.deps.log.info(`adb auto-reconnect: ${step.name} (${step.target}) failed: ${message}`, { name: step.name });
         }
         results.push({ step, ok, message });
+      }
+
+      // Devices on no server and not at their known address: search the LAN
+      // (throttled; it probes up to a few hundred addresses).
+      const scanMs = this.deps.scanIntervalMs?.() ?? 0;
+      if (scanMs > 0 && now - this.lastScan >= scanMs) {
+        const reattached = new Set(results.filter((r) => r.ok).map((r) => r.step.name));
+        const rest = devices.filter((d) => !reattached.has(d.name));
+        const statuses = dir.match(rest, listings);
+        if (rest.some((d) => d.serial && statuses.find((st) => st.name === d.name)?.status === "missing")) {
+          this.lastScan = now;
+          await dir.scanForMissing(rest, listings);
+        }
       }
       return results;
     } finally {

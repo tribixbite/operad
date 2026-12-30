@@ -46,6 +46,7 @@ import type { OrchestratorContext } from "../../orchestrator-context.js";
 import type { TmxConfig, Switchboard, IpcResponse, SessionConfig } from "../../types.js";
 import type { AgentConfig } from "../../agents.js";
 import type { AgentEngine } from "../../agent-engine.js";
+import { AdbDirectory } from "../../adb-directory.js";
 
 // ---------------------------------------------------------------------------
 // Small shared fixtures
@@ -370,6 +371,11 @@ export async function makeFakeContext(opts: FakeContextOpts = {}): Promise<FakeC
     getAutoStopList: () => { record("getAutoStopList", []); return { packages: [] }; },
     toggleAutoStop: (pkg) => { record("toggleAutoStop", [pkg]); return { status: 200, data: { ok: true } }; },
     invalidateAdbSerial: () => { record("invalidateAdbSerial", []); },
+    // Addresses kept in memory, never in a real state file.
+    adbDirectory: (() => {
+      const hosts: Record<string, string> = {};
+      return new AdbDirectory({ adbBin: "adb", hosts: { get: () => hosts, set: (n, h) => { hosts[n] = h; } } });
+    })(),
 
     // -- MonitoringCallbacks --
     pushSseState: () => { record("pushSseState", []); },

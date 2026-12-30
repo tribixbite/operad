@@ -7,6 +7,7 @@ import {
   type ReconnectHistory,
 } from "../adb-reconnect.js";
 import type { AdbServerListing } from "../adb-devices.js";
+import { AdbDirectory } from "../adb-directory.js";
 import type { AdbExpectedDevice } from "../types.js";
 
 // TEST-NET-3 addresses: never routable, so nothing here can reach a real phone.
@@ -50,6 +51,13 @@ describe("planReconnects", () => {
   });
 });
 
+describe("planReconnects — known hosts", () => {
+  test("dials the address the device was last verified at, not the configured one", () => {
+    const steps = planReconnects([tab], [], new Map(), 0, 120_000, { Tab: "203.0.113.190" });
+    expect(steps.map((s) => s.target)).toEqual(["203.0.113.190:5555"]);
+  });
+});
+
 describe("backoffMs", () => {
   test("doubles per failure and caps", () => {
     expect(backoffMs(60_000, 0)).toBe(0);
@@ -65,19 +73,24 @@ describe("AdbAutoReconnect.tick", () => {
     const logs: string[] = [];
     let sharedChanges = 0;
     let now = 1_000_000;
-    const r = new AdbAutoReconnect({
+    const hosts: Record<string, string> = {};
+    const directory = new AdbDirectory({
       adbBin: "adb-not-run",
+      hosts: { get: () => hosts, set: (n, h) => { hosts[n] = h; } },
+      list: (server) => opts.listings.find((l) => l.server === server) ?? { server, devices: [] },
+      adb: async (server, args) => {
+        calls.push({ server, args });
+        return args[0] === "connect" ? opts.connectOut : "";
+      },
+    });
+    const r = new AdbAutoReconnect({
+      directory,
       devices: () => [note],
       intervalMs: () => 120_000,
       log: { info: (m) => logs.push(m), debug: (m) => logs.push(m) },
       onSharedServerChange: () => sharedChanges++,
       now: () => now,
-      list: (server) => opts.listings.find((l) => l.server === server) ?? { server, devices: [] },
       probe: async () => opts.reachable,
-      adb: async (server, args) => {
-        calls.push({ server, args });
-        return args[0] === "connect" ? opts.connectOut : "";
-      },
     });
     return { r, calls, logs, advance: (ms: number) => { now += ms; }, shared: () => sharedChanges };
   }

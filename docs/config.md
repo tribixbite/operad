@@ -227,6 +227,8 @@ ADB wireless debugging configuration (Android only).
 | `retry_interval_s` | number | `300` | Seconds between reconnect attempts. |
 | `phantom_fix` | bool | `true` | Apply the Android phantom process killer workaround. |
 | `boot_delay_s` | number | `15` | Seconds to wait after fresh boot before initializing ADB. |
+| `scan_subnets` | string[] | `[]` | Extra IPv4 /24s (`"192.168.1.0/24"`) searched on port 5555 for a `[[adb.device]]` with a `serial` that no adb server lists. The /24s of the configured and last-known addresses are always searched. |
+| `scan_interval_s` | number | `600` | Minimum seconds between those searches. |
 | `device_reconnect_s` | number | `120` | Seconds between checks that reattach a `[[adb.device]]` which is missing or offline on its configured `server` (see below). `0` turns it off. |
 | `soft_restart` | bool | `false` | During `operad stream`, before agents start: if the tmux server is in the running com.termux's cgroup, run `am hang --allow-restart` to soft-restart the Android framework, which leaves the sessions in an orphaned cgroup that low-memory kills of the app cannot reach. Every app restarts, the phone freezes for up to about a minute, and Wi-Fi drops briefly. Skipped when the tree is already orphaned, and at most once per 30 min per boot. See [persistence.md](persistence.md#how-the-sessions-used-to-survive). |
 
@@ -252,6 +254,7 @@ so a dropped one shows as down instead of just disappearing.
 | `host` | string | required | IP or hostname, matched against the host part of the adb serial (any port), or a full serial such as `emulator-5554`. |
 | `port` | number | none | adb port. Reconnect dials `host:port` (`host:5555` when unset), and the TCP probe that tells "adb detached" (port answers) from "unreachable" runs only when it is set. Leave it out for a rotating wireless-debugging port. |
 | `server` | number | `5037` | adb server the device is attached to (`adb -P <server>`). Listing a non-default server starts it if it is not running. |
+| `serial` | string | none | Hardware serial (`adb shell getprop ro.serialno`). Identifies the device wherever DHCP puts it, on any adb server and either subnet; `host` is then only where to look first. Recommended for every LAN device. |
 | `model` | string | none | adb model (e.g. `Pixel_8_Pro`). Narrows the match when two devices share a host. |
 | `icon` | string | from the model | `phone`, `phone-stylus`, `pixel`, `tablet` or `emulator`. Inferred: `Pixel*` → pixel, Samsung `SM_N*`/`SM_S9x8` → phone-stylus, `SM_P*`/`SM_T*`/`SM_X*` → tablet. |
 
@@ -270,6 +273,28 @@ offline transport is disconnected first. A connect that fails although the
 port answers backs off per device (interval × 2ⁿ, at most 30 min).
 `unauthorized` is left alone: it needs the key prompt accepted on the phone.
 
+**Finding moved devices.** With `serial` set, the hardware serial of every
+online transport is read once (`getprop ro.serialno`, cached per connection),
+so a device is recognised at whatever address it now has, and a different
+phone that took over its old address is not mistaken for it. The address it
+was last verified at is kept in `state.json` (`adb_hosts`) and used by the
+tile, reconnects and probes. A device that no server lists and that does not
+answer at that address is searched for, at most every `scan_interval_s`:
+port 5555 is probed across the /24s of its configured and last-known
+addresses plus `scan_subnets`; each answering host is connected and asked for
+its serial, the right one stays connected on the device's server, and any
+other device is disconnected again and skipped for 6 hours. Hosts some adb
+server already lists are never touched. A device on a rotating
+wireless-debugging port is not found this way: it must be pinned to 5555
+first (the tile's **5555** button, or a cron job such as termux-tools'
+`adb-pin-5555.sh`).
+
+**Details.** Tapping a tile opens a panel with the device's IP (and the
+configured one if it differs), adb serial and servers, hardware serial, model,
+Android version, display size, battery level with charging state and source,
+and whether the screen is on, off or dozing. It is read live
+(`GET /api/adb/device/:name`) every 10 s while open.
+
 A device that is online on a rotating wireless-debugging port (anything but
 5555) shows a **5555** button instead. It runs `adb -s <serial> tcpip 5555`,
 connects `host:5555` and drops the old serial, so later reconnects find it on
@@ -278,8 +303,12 @@ and the pin lasts until the device reboots (keeping it across reboots needs
 root: `setprop persist.adb.tcp.port 5555`).
 
 ```toml
+[adb]
+scan_subnets = ["192.168.0.0/24", "192.168.1.0/24"]
+
 [[adb.device]]
 name = "Pixel 11 Pro"
+serial = "0A1B2C3D4E5F6G"
 host = "192.168.0.168"
 port = 5555
 server = 5038

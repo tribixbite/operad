@@ -610,6 +610,15 @@ export async function fetchAdbOverview(): Promise<import("./types").AdbStatus> {
   return { devices: data.devices ?? [], expected: data.expected ?? [] };
 }
 
+/** A configured device's status plus live details (null unless online). */
+export async function fetchAdbDevice(name: string): Promise<{
+  device: import("./types").AdbExpectedDevice;
+  details: import("./types").AdbDeviceDetails | null;
+}> {
+  const res = await fetch(`/api/adb/device/${encodeURIComponent(name)}`);
+  return checkedJson(res);
+}
+
 /** `adb connect` a configured device by its [[adb.device]] name. */
 export async function adbReconnect(name: string): Promise<{ ok: boolean; message?: string }> {
   try {

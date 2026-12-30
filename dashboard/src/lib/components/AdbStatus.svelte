@@ -4,10 +4,12 @@
    * tile per configured test device ([[adb.device]]) showing whether it is
    * online, listed but unusable (offline / unauthorized), or down. A device
    * online on a rotating wireless-debugging port gets a "5555" button that
-   * pins it to the fixed port so reconnects keep working.
+   * pins it to the fixed port so reconnects keep working. Tapping a tile
+   * opens a panel with the device's address, serials, Android version,
+   * battery/charging and screen state, read live while it is open.
    */
-  import { fetchAdbOverview, adbConnect, adbDisconnectDevice, adbReconnect, adbPinPort } from "$lib/api";
-  import type { AdbDevice, AdbExpectedDevice } from "$lib/types";
+  import { fetchAdbOverview, fetchAdbDevice, adbConnect, adbDisconnectDevice, adbReconnect, adbPinPort } from "$lib/api";
+  import type { AdbDevice, AdbDeviceDetails, AdbExpectedDevice } from "$lib/types";
   import AdbDeviceIcon from "./AdbDeviceIcon.svelte";
 
   let devices: AdbDevice[] = $state([]);
@@ -22,6 +24,53 @@
   /** Track which serials are currently being disconnected */
   let disconnectingSerials: Set<string> = $state(new Set());
   let error: string | null = $state(null);
+  /** Name of the tile whose detail panel is open, null when none. */
+  let openName: string | null = $state(null);
+  let details: AdbDeviceDetails | null = $state(null);
+  let detailsLoading = $state(false);
+  let detailsError: string | null = $state(null);
+
+  async function loadDetails(name: string) {
+    detailsLoading = true;
+    try {
+      const r = await fetchAdbDevice(name);
+      if (openName !== name) return; // closed or switched meanwhile
+      details = r.details;
+      detailsError = null;
+    } catch {
+      if (openName === name) detailsError = "Could not read the device";
+    } finally {
+      detailsLoading = false;
+    }
+  }
+
+  function toggleOpen(name: string) {
+    if (openName === name) {
+      openName = null;
+      return;
+    }
+    openName = name;
+    details = null;
+    detailsError = null;
+    void loadDetails(name);
+  }
+
+  // While a panel is open, re-read its device every 10 s (battery, screen).
+  $effect(() => {
+    const name = openName;
+    if (!name || typeof window === "undefined") return;
+    const id = setInterval(() => void loadDetails(name), 10_000);
+    return () => clearInterval(id);
+  });
+
+  const openDevice = $derived(expected.find((e) => e.name === openName) ?? null);
+
+  /** "85% · charging (USB)" */
+  function batteryText(b: NonNullable<AdbDeviceDetails["battery"]>): string {
+    const lvl = b.level === null ? "?" : `${b.level}%`;
+    const src = b.plugged.length ? ` (${b.plugged.join("+")})` : "";
+    return `${lvl} · ${b.status}${src}`;
+  }
 
   async function refresh() {
     try {
@@ -189,6 +238,12 @@
         {@const t = tileState(d)}
         <div
           class="tile tone-{t.tone}"
+          class:tile-open={openName === d.name}
+          role="button"
+          tabindex="0"
+          aria-expanded={openName === d.name}
+          onclick={() => toggleOpen(d.name)}
+          onkeydown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleOpen(d.name); } }}
           title="{d.name}{d.model ? ` (${d.model})` : ''}: {t.detail}{reconnectMsg[d.name] ? ` — ${reconnectMsg[d.name]}` : ''}"
         >
           <span class="tile-icon">
@@ -200,7 +255,7 @@
           {#if t.tone !== "up"}
             <button
               class="tile-btn"
-              onclick={() => handleReconnect(d)}
+              onclick={(e) => { e.stopPropagation(); handleReconnect(d); }}
               disabled={reconnecting.has(d.name)}
               aria-label="Reconnect {d.name}"
               title="adb connect {d.host}:{d.port ?? PINNED_PORT}"
@@ -208,7 +263,7 @@
           {:else if canPin(d)}
             <button
               class="tile-btn pin-btn"
-              onclick={() => handlePin(d)}
+              onclick={(e) => { e.stopPropagation(); handlePin(d); }}
               disabled={reconnecting.has(d.name)}
               aria-label="Move {d.name} to port {PINNED_PORT}"
               title="On rotating port {d.listedPort}: adb tcpip {PINNED_PORT}, then connect {d.host}:{PINNED_PORT} (lasts until the device reboots; adb drops for a few seconds)"
@@ -217,6 +272,52 @@
         </div>
       {/each}
     </div>
+    {#if openDevice}
+      {@const d = openDevice}
+      <div class="detail" aria-live="polite">
+        <div class="detail-head">
+          <span class="detail-name">{d.name}</span>
+          <span class="detail-state tone-text-{tileState(d).tone}">{tileState(d).text}</span>
+          {#if detailsLoading}<span class="detail-dim">reading…</span>{/if}
+          <button class="detail-close" onclick={() => (openName = null)} aria-label="Close details">×</button>
+        </div>
+        <dl class="detail-grid">
+          <dt>IP</dt>
+          <dd>
+            {d.host}{d.listedPort ? `:${d.listedPort}` : d.port ? `:${d.port}` : ""}
+            {#if d.host !== d.configuredHost}<span class="detail-dim"> (config: {d.configuredHost})</span>{/if}
+          </dd>
+          {#if details?.screen}
+            <dt>Screen</dt>
+            <dd class="screen-{details.screen}">{details.screen}{details.wakefulness ? ` · ${details.wakefulness.toLowerCase()}` : ""}</dd>
+          {/if}
+          {#if details?.battery}
+            <dt>Battery</dt>
+            <dd class:charging={details.battery.status === "charging" || details.battery.plugged.length > 0}>
+              {details.battery.plugged.length ? "⚡ " : ""}{batteryText(details.battery)}{details.battery.temperatureC !== null ? ` · ${details.battery.temperatureC.toFixed(1)}°C` : ""}
+            </dd>
+          {/if}
+          <dt>adb</dt>
+          <dd>{d.serial ?? "not listed"}{d.servers.length ? ` · server ${d.servers.join(", ")}` : ""} <span class="detail-dim">(uses {d.server})</span></dd>
+          <dt>Serial</dt>
+          <dd>{details?.hwSerial ?? d.hwSerial ?? "—"}</dd>
+          <dt>Model</dt>
+          <dd>{details ? [details.manufacturer, details.model].filter(Boolean).join(" ") || "—" : (d.model ?? "—")}</dd>
+          {#if details?.android}
+            <dt>Android</dt>
+            <dd>{details.android}{details.sdk ? ` (SDK ${details.sdk})` : ""}</dd>
+          {/if}
+          {#if details?.screenSize}
+            <dt>Display</dt>
+            <dd>{details.screenSize}</dd>
+          {/if}
+        </dl>
+        {#if !details && !detailsLoading && d.status !== "online"}
+          <div class="detail-dim">Live details need the device online.</div>
+        {/if}
+        {#if detailsError}<div class="detail-err">{detailsError}</div>{/if}
+      </div>
+    {/if}
   {/if}
 
   {#if offlineDevices.length > 0}
@@ -445,6 +546,49 @@
     color: var(--accent-yellow);
     background: rgba(210, 153, 34, 0.14);
   }
+
+  .tile { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  .tile:focus-visible { outline: 2px solid var(--accent-blue, #58a6ff); outline-offset: 1px; }
+  .tile-open { box-shadow: inset 0 0 0 1px var(--text-secondary); }
+
+  /* Detail panel under the tiles for the tapped device. */
+  .detail {
+    margin: 0 0.75rem 0.5rem;
+    padding: 0.5rem 0.625rem;
+    border-radius: 0.375rem;
+    border: 1px solid var(--border-dim, rgba(255,255,255,0.08));
+    background: var(--surface-elevated, rgba(255,255,255,0.03));
+    font-size: 0.6875rem;
+  }
+  .detail-head { display: flex; align-items: center; gap: 0.5rem; margin-bottom: 0.375rem; }
+  .detail-name { font-weight: 600; color: var(--text-primary); }
+  .detail-close {
+    margin-left: auto;
+    width: 1.75rem;
+    height: 1.75rem;
+    border: none;
+    border-radius: 0.25rem;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .detail-grid {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 0.1875rem 0.75rem;
+    margin: 0;
+  }
+  .detail-grid dt { color: var(--text-muted); }
+  .detail-grid dd { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .detail-dim { color: var(--text-muted); }
+  .detail-err { color: var(--accent-red); margin-top: 0.25rem; }
+  .tone-text-up { color: var(--accent-green); }
+  .tone-text-warn { color: var(--accent-yellow); }
+  .tone-text-down { color: var(--accent-red); }
+  .screen-on { color: var(--accent-green); }
+  .screen-off { color: var(--text-secondary); }
+  .screen-doze { color: var(--accent-yellow); }
+  .charging { color: var(--accent-green); }
 
   .error-bar {
     padding: 0.25rem 0.75rem 0.5rem;

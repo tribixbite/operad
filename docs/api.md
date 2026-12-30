@@ -1190,15 +1190,30 @@ Toggle auto-stop for a package.
 `{ devices, expected }`. `devices`: what the shared adb server (5037) lists,
 from `adb devices -l` — `{ serial, state, model?, product?, device?, transportId? }`.
 `expected`: one entry per configured `[[adb.device]]`, matched across every
-server a device is configured on — `{ name, host, port, server, status, state,
-serial, listedPort, servers, model, icon, reachable }`, where `listedPort` is
-the port in the matched serial (null when missing or portless), and `status` is `online`,
-`unauthorized`, `offline` or `missing`, and `reachable` is the TCP probe result
-for a missing device with a port (`null` when not probed).
+server a device is configured on — `{ name, host, configuredHost, hwSerial,
+port, server, status, state, serial, listedPort, servers, model, icon,
+reachable }`. `host` is where the device is now (the matched transport's host,
+else its last address verified by serial, else `configuredHost`); `hwSerial`
+is its `ro.serialno` as read from the device (else the configured `serial`);
+`listedPort` is the port in the matched serial (null when missing or
+portless); `status` is `online`, `unauthorized`, `offline` or `missing`; and
+`reachable` is the TCP probe result for a missing device with a port (`null`
+when not probed).
+
+#### `GET /api/adb/device/:name`
+`{ ok, device, details }`: the device's `expected` entry, plus live
+`details` when it is online (else `null`), read with one `adb shell`:
+`{ hwSerial, manufacturer, model, android, sdk, screenSize, battery, screen,
+wakefulness }`. `battery` is `{ level, status, plugged, temperatureC }` from
+`dumpsys battery` (`status`: charging, discharging, not charging, full,
+unknown; `plugged`: any of AC, USB, Wireless, Dock); `screen` is `on`, `off`
+or `doze` from `dumpsys power`. 404 for an unknown name. The dashboard reads it
+while a device tile is open.
 
 #### `POST /api/adb/reconnect/:name`
-`adb [-P server] connect host:port` for the `[[adb.device]]` with that name;
-a device without a `port` is dialled on 5555. Returns `{ ok, message, target }`:
+`adb [-P server] connect host:port` for the `[[adb.device]]` with that name,
+at its last address verified by serial (else its configured `host`); a device
+without a `port` is dialled on 5555. Returns `{ ok, message, target }`:
 404 for an unknown name, 502 when adb reports a failed connect. Only
 configured devices can be targeted.
 

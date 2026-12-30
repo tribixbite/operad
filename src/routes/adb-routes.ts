@@ -1,7 +1,7 @@
 /**
  * adb-routes.ts — ADB device management REST API route handlers.
  *
- * Handles GET /api/adb, POST /api/adb/connect, POST /api/adb/reconnect/:name,
+ * Handles GET /api/adb, GET /api/adb/device/:name, POST /api/adb/connect, POST /api/adb/reconnect/:name,
  * POST /api/adb/pin-port/:name, POST /api/adb/disconnect, and
  * POST /api/adb/disconnect/:serial.
  *
@@ -14,12 +14,8 @@ import { detectPlatform } from "../platform/platform.js";
 import {
   DEFAULT_ADB_SERVER,
   PINNED_ADB_PORT,
-  adbServerPorts,
   canPinPort,
   reconnectTarget,
-  listAdbServer,
-  matchExpectedDevices,
-  probeMissing,
   type AdbExpectedDeviceStatus,
   type AdbListedDevice,
   type AdbServerListing,
@@ -65,30 +61,35 @@ export class AdbRoutes {
    */
   async getAdbOverview(): Promise<{ devices: AdbListedDevice[]; expected: AdbExpectedDeviceStatus[] }> {
     const configured = this.ctx.config.adb.devices ?? [];
-    const listings = adbServerPorts(configured).map((port) => {
-      try {
-        return listAdbServer(ADB_BIN, port);
-      } catch (err) {
-        this.ctx.log.warn("adb devices failed", { server: port, err: String(err) });
-        return { server: port, devices: [] };
-      }
-    });
-    const expected = matchExpectedDevices(configured, listings);
-    await probeMissing(expected);
+    const { listings, statuses } = await this.ctx.adbDirectory.overview(configured);
     const shared = listings.find((l) => l.server === DEFAULT_ADB_SERVER)?.devices ?? [];
-    return { devices: shared, expected };
+    return { devices: shared, expected: statuses };
   }
 
   /** List every server a device could be on and match just that device. */
-  private statusOf(dev: AdbExpectedDevice): { listings: AdbServerListing[]; status: AdbExpectedDeviceStatus } {
-    const listings = adbServerPorts([dev]).map((port) => {
-      try {
-        return listAdbServer(ADB_BIN, port);
-      } catch {
-        return { server: port, devices: [] };
-      }
-    });
-    return { listings, status: matchExpectedDevices([dev], listings)[0] };
+  private async statusOf(dev: AdbExpectedDevice): Promise<{ listings: AdbServerListing[]; status: AdbExpectedDeviceStatus }> {
+    const dir = this.ctx.adbDirectory;
+    const listings = await dir.listings([dev]);
+    return { listings, status: dir.match([dev], listings)[0] };
+  }
+
+  /**
+   * GET /api/adb/device/:name: the device's status plus, when it is online,
+   * live details read over adb (Android version, battery and charging,
+   * screen on/off). Read on demand — the dashboard asks while a tile is open.
+   */
+  async adbDeviceDetails(name: string): Promise<{ status: number; data: unknown }> {
+    const dev = (this.ctx.config.adb.devices ?? []).find((d) => d.name === name);
+    if (!dev) return { status: 404, data: { ok: false, message: `No [[adb.device]] named ${name}` } };
+    const { listings, status } = await this.statusOf(dev);
+    if (status.status !== "online" || !status.serial) {
+      return { status: 200, data: { ok: true, device: status, details: null } };
+    }
+    const serial = status.serial;
+    // Ask through a server whose transport for the serial is live.
+    const via = listings.find((l) => l.devices.some((d) => d.serial === serial && d.state === "device"))?.server ?? status.server;
+    const details = await this.ctx.adbDirectory.details(via, serial);
+    return { status: 200, data: { ok: true, device: status, details } };
   }
 
   /**
@@ -102,7 +103,8 @@ export class AdbRoutes {
     const dev = (this.ctx.config.adb.devices ?? []).find((d) => d.name === name);
     if (!dev) return { status: 404, data: { ok: false, message: `No [[adb.device]] named ${name}` } };
     const server = dev.server ?? DEFAULT_ADB_SERVER;
-    const target = reconnectTarget(dev);
+    // Where it was last verified (by serial), not where the config says it was.
+    const target = reconnectTarget(dev, this.ctx.adbDirectory.knownHosts()[dev.name] ?? dev.host);
     try {
       const { ok, message } = adbConnectTo(server, target);
       if (ok && server === DEFAULT_ADB_SERVER) this.ctx.invalidateAdbSerial();
@@ -123,7 +125,7 @@ export class AdbRoutes {
   async adbPinPort(name: string): Promise<{ status: number; data: unknown }> {
     const dev = (this.ctx.config.adb.devices ?? []).find((d) => d.name === name);
     if (!dev) return { status: 404, data: { ok: false, message: `No [[adb.device]] named ${name}` } };
-    const { listings, status } = this.statusOf(dev);
+    const { listings, status } = await this.statusOf(dev);
     if (!canPinPort(status)) {
       const why = status.status !== "online"
         ? `${name} is ${status.status}; it must be online to change its port`
@@ -135,7 +137,7 @@ export class AdbRoutes {
     const via = listings.find((l) => l.devices.some((d) => d.serial === oldSerial && d.state === "device"))?.server
       ?? status.server;
     const server = dev.server ?? DEFAULT_ADB_SERVER;
-    const target = `${dev.host}:${PINNED_ADB_PORT}`;
+    const target = `${status.host}:${PINNED_ADB_PORT}`;
     try {
       const tcpip = runAdb(via, ["-s", oldSerial, "tcpip", String(PINNED_ADB_PORT)], 10_000);
       if (!/restarting in TCP mode/i.test(tcpip)) {

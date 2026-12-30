@@ -439,6 +439,21 @@ export class StateManager {
     }
   }
 
+  // -- ADB device addresses --------------------------------------------------
+
+  /** Last verified address per [[adb.device]] name. */
+  getAdbHosts(): Record<string, string> {
+    return this.state.adb_hosts ?? {};
+  }
+
+  /** Record where a test device was verified (by hardware serial). */
+  setAdbHost(name: string, host: string): void {
+    if (!this.state.adb_hosts) this.state.adb_hosts = {};
+    if (this.state.adb_hosts[name] === host) return;
+    this.state.adb_hosts[name] = host;
+    this.persist();
+  }
+
   // -- User stops -------------------------------------------------------------
 
   /** Sessions the user stopped explicitly (name → ISO time of the stop). */

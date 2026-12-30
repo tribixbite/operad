@@ -13,6 +13,7 @@ import type { MemoryMonitor } from "./memory.js";
 import type { Registry } from "./registry.js";
 import type { TelemetrySinkServer } from "./telemetry-sink.js";
 import type { DashboardServer } from "./http.js";
+import type { AdbDirectory } from "./adb-directory.js";
 
 /**
  * Core shared state — every engine needs these.
@@ -232,6 +233,8 @@ export interface AndroidCallbacks {
   toggleAutoStop: (pkg: string) => { status: number; data: unknown };
   /** Invalidate the cached ADB serial (call after connect/disconnect) */
   invalidateAdbSerial: () => void;
+  /** Finds [[adb.device]]s by hardware serial; shared with the auto-reconnect loop. */
+  adbDirectory: AdbDirectory;
 }
 
 /**

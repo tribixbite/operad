@@ -29,6 +29,20 @@ All notable changes to this project will be documented in this file.
   `state.json` `conversation_pins` and resumed, while the session runs the
   agent that issued it.
 
+### Added — test devices found by serial, on either subnet; device details
+
+- `[[adb.device]] serial` (the phone's `ro.serialno`) identifies a test
+  device wherever DHCP puts it: on a LAN with two subnets, phones that moved
+  showed as down while connected, and reconnects dialled their old address.
+  The last verified address is kept in `state.json` `adb_hosts`.
+- A device on no adb server is searched for on port 5555 across the /24s of
+  its known addresses plus `adb.scan_subnets`, at most every
+  `adb.scan_interval_s` (default 600); found devices are connected on their
+  server, strangers disconnected again.
+- Tapping a device tile opens a details panel: IP, serials, model, Android
+  version, display, battery level and charging source, screen on/off/doze
+  (`GET /api/adb/device/:name`, refreshed every 10 s while open).
+
 ### Added — automatic reconnect of test devices
 
 - Every `adb.device_reconnect_s` (default 120 s, 0 = off) the daemon

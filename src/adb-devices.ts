@@ -30,6 +30,12 @@ export interface AdbListedDevice {
   product?: string;
   device?: string;
   transportId?: string;
+  /**
+   * The phone's hardware serial (`ro.serialno`), read through the transport
+   * when it is online (see adb-directory.ts). Unlike the transport serial
+   * (ip:port) it survives a DHCP move. Unset when not read.
+   */
+  hwSerial?: string;
 }
 
 /** Everything one adb server lists. */
@@ -49,7 +55,16 @@ export type AdbExpectedStatus = "online" | "unauthorized" | "offline" | "missing
 /** A configured device and what adb says about it. */
 export interface AdbExpectedDeviceStatus {
   name: string;
+  /**
+   * Where the device is: the host of the transport it is listed under, else
+   * the last address it was verified at (learned by hardware serial), else
+   * the configured host.
+   */
   host: string;
+  /** `host` from the config, which may be stale after a DHCP move. */
+  configuredHost: string;
+  /** Hardware serial: read from the device, else the configured `serial`. */
+  hwSerial: string | null;
   port: number | null;
   /** Server reconnects go to. */
   server: number;
@@ -89,9 +104,12 @@ export function canPinPort(s: Pick<AdbExpectedDeviceStatus, "status" | "listedPo
   return s.status === "online" && s.listedPort !== null && s.listedPort !== PINNED_ADB_PORT;
 }
 
-/** host:port a reconnect dials: the configured port, else PINNED_ADB_PORT. */
-export function reconnectTarget(dev: Pick<AdbExpectedDevice, "host" | "port">): string {
-  return `${dev.host}:${dev.port ?? PINNED_ADB_PORT}`;
+/**
+ * host:port a reconnect dials: `host` (the device's known address; defaults
+ * to the configured one), on the configured port, else PINNED_ADB_PORT.
+ */
+export function reconnectTarget(dev: Pick<AdbExpectedDevice, "host" | "port">, host: string = dev.host): string {
+  return `${host}:${dev.port ?? PINNED_ADB_PORT}`;
 }
 
 /** Every icon the dashboard can draw. Kept here so config validation and UI agree. */
@@ -141,7 +159,7 @@ export function inferDeviceIcon(model: string | undefined, serial?: string): Adb
 }
 
 /** Host part of a serial ("192.168.0.5:5555" → "192.168.0.5"); serials without a port are returned whole. */
-function serialHost(serial: string): string {
+export function serialHost(serial: string): string {
   const m = /^(.*):(\d+)$/.exec(serial);
   return m ? m[1] : serial;
 }
@@ -172,15 +190,16 @@ function statusOf(state: string): AdbExpectedStatus {
 export function matchExpectedDevices(
   expected: readonly AdbExpectedDevice[],
   listings: readonly AdbServerListing[],
+  knownHosts: Readonly<Record<string, string>> = {},
 ): AdbExpectedDeviceStatus[] {
   return expected.map((cfg) => {
+    const host = knownHosts[cfg.name] ?? cfg.host;
     let best: { dev: AdbListedDevice; status: AdbExpectedStatus } | null = null;
     const servers: number[] = [];
     for (const { server, devices } of listings) {
       let onThisServer = false;
       for (const dev of devices) {
-        if (dev.serial !== cfg.host && serialHost(dev.serial) !== cfg.host) continue;
-        if (cfg.model && dev.model && dev.model !== cfg.model) continue;
+        if (!listedIsDevice(cfg, host, dev)) continue;
         onThisServer = true;
         const status = statusOf(dev.state);
         if (!best || STATUS_RANK[status] > STATUS_RANK[best.status]) best = { dev, status };
@@ -190,7 +209,9 @@ export function matchExpectedDevices(
     const model = best?.dev.model ?? cfg.model ?? null;
     return {
       name: cfg.name,
-      host: cfg.host,
+      host: best ? serialHost(best.dev.serial) : host,
+      configuredHost: cfg.host,
+      hwSerial: best?.dev.hwSerial ?? cfg.serial ?? null,
       port: cfg.port ?? null,
       server: cfg.server ?? DEFAULT_ADB_SERVER,
       status: best?.status ?? "missing",
@@ -203,6 +224,23 @@ export function matchExpectedDevices(
       reachable: null,
     };
   });
+}
+
+/**
+ * Whether a listed entry is the configured device.
+ *
+ * With a configured `serial` and an entry whose hardware serial was read,
+ * the serials decide, wherever the entry is: a phone that DHCP moved to
+ * another address, or the other subnet, is still found, and a different
+ * phone that took over its old address is not mistaken for it. Otherwise
+ * (no serial configured, or an offline/unauthorized entry that cannot be
+ * asked) the entry's host must equal the device's known host — any port,
+ * because wireless-debugging ports rotate — and `model`, when set, must agree.
+ */
+function listedIsDevice(cfg: AdbExpectedDevice, host: string, dev: AdbListedDevice): boolean {
+  if (cfg.serial && dev.hwSerial) return dev.hwSerial === cfg.serial;
+  if (dev.serial !== host && serialHost(dev.serial) !== host) return false;
+  return !(cfg.model && dev.model && dev.model !== cfg.model);
 }
 
 /** adb servers to list: the shared one plus every server a device is configured on. */

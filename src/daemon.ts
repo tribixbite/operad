@@ -105,6 +105,7 @@ import { AndroidEngine } from "./android-engine.js";
 import { MonitoringEngine } from "./monitoring-engine.js";
 import { SessionCommands } from "./session-commands.js";
 import { AdbAutoReconnect } from "./adb-reconnect.js";
+import { AdbDirectory } from "./adb-directory.js";
 import { resolveSessionName, resolveSessionPath as resolveSessionPathFn, resolveBootSessions, applyBootStopsAndAdoptions, applyRuntimeOverrides, applyConversationPins, mergeReloadedSessions } from "./session-resolver.js";
 import type { OrchestratorContext } from "./orchestrator-context.js";
 
@@ -237,11 +238,19 @@ export class Daemon {
   private cognitiveTimer: ReturnType<typeof setInterval> | null = null;
   private healthTimer: ReturnType<typeof setInterval> | null = null;
   private registryFlushTimer: ReturnType<typeof setInterval> | null = null;
+  /** Finds [[adb.device]]s by hardware serial, remembers their addresses (adb-directory.ts). */
+  private adbDirectory = new AdbDirectory({
+    adbBin: detectPlatform().resolveAdbPath() ?? "adb",
+    hosts: { get: () => this.state.getAdbHosts(), set: (n, h) => this.state.setAdbHost(n, h) },
+    subnets: () => this.config.adb.scan_subnets,
+    log: { info: (m, e) => this.log.info(m, e) },
+  });
   /** Reattaches [[adb.device]] test devices (adb-reconnect.ts); reads config live. */
   private adbReconnect = new AdbAutoReconnect({
-    adbBin: detectPlatform().resolveAdbPath() ?? "adb",
+    directory: this.adbDirectory,
     devices: () => (this.config.adb.enabled ? this.config.adb.devices ?? [] : []),
     intervalMs: () => (this.config.adb.enabled ? this.config.adb.device_reconnect_s * 1000 : 0),
+    scanIntervalMs: () => this.config.adb.scan_interval_s * 1000,
     log: { info: (m, e) => this.log.info(m, e), debug: (m, e) => this.log.debug(m, e) },
     onSharedServerChange: () => this.androidEngine.invalidateAdbSerial(),
   });
@@ -429,6 +438,7 @@ export class Daemon {
       getAutoStopList: () => this.androidEngine.getAutoStopList(),
       toggleAutoStop: (pkg) => this.androidEngine.toggleAutoStop(pkg),
       invalidateAdbSerial: () => this.androidEngine.invalidateAdbSerial(),
+      adbDirectory: this.adbDirectory,
       pushSseState: () => this.monitoringEngine.pushSseState(),
       updateStatusNotification: () => this.monitoringEngine.updateStatusNotification(),
     };

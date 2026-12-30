@@ -135,7 +135,12 @@ export type AdbDeviceIconKind = "phone" | "phone-stylus" | "pixel" | "tablet" | 
 /** A configured `[[adb.device]]` and what adb says about it right now. */
 export interface AdbExpectedDevice {
   name: string;
+  /** Where the device is now: its transport's host, else its last verified address, else the configured host. */
   host: string;
+  /** Host from the config (stale after a DHCP move when `serial` is configured). */
+  configuredHost: string;
+  /** Hardware serial (ro.serialno) read from the device, else the configured one. */
+  hwSerial: string | null;
   port: number | null;
   server: number;
   /** online | unauthorized | offline (listed but no transport) | missing (not listed anywhere) */
@@ -149,6 +154,26 @@ export interface AdbExpectedDevice {
   icon: AdbDeviceIconKind;
   /** Missing devices with a port: did the port accept TCP? null = not probed. */
   reachable: boolean | null;
+}
+
+/** Live details of an online test device (GET /api/adb/device/:name). */
+export interface AdbDeviceDetails {
+  hwSerial: string | null;
+  manufacturer: string | null;
+  model: string | null;
+  android: string | null;
+  sdk: number | null;
+  screenSize: string | null;
+  battery: {
+    level: number | null;
+    /** charging | discharging | not charging | full | unknown */
+    status: string;
+    /** "AC" | "USB" | "Wireless" | "Dock" */
+    plugged: string[];
+    temperatureC: number | null;
+  } | null;
+  screen: "on" | "off" | "doze" | null;
+  wakefulness: string | null;
 }
 
 /** ADB status response from daemon */

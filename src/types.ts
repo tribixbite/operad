@@ -156,6 +156,14 @@ export interface AdbConfig {
    */
   device_reconnect_s: number;
   /**
+   * /24 networks (e.g. "192.168.1.0/24") searched on port 5555 for a
+   * `[[adb.device]]` with a `serial` that is not on any adb server. The
+   * networks of the configured and last-known hosts are always searched.
+   */
+  scan_subnets: string[];
+  /** Minimum seconds between such searches (default 600). */
+  scan_interval_s: number;
+  /**
    * Dedicated test devices (`[[adb.device]]`). The dashboard shows each one
    * with its status, so a phone that dropped off adb shows as down instead of
    * silently vanishing from `adb devices`.
@@ -178,6 +186,13 @@ export interface AdbExpectedDevice {
   server?: number;
   /** adb model (e.g. "Pixel_8_Pro"): narrows the match when two devices share a host. */
   model?: string;
+  /**
+   * Hardware serial (`adb shell getprop ro.serialno`). When set, the device
+   * is identified by it instead of by address, so a DHCP move or a switch
+   * to the other subnet does not lose it; `host` is then only where to look
+   * first.
+   */
+  serial?: string;
   /** Icon override; inferred from the model when unset. */
   icon?: AdbDeviceIcon;
 }
@@ -612,6 +627,11 @@ export interface TmxState {
    * sessions keep theirs in the registry entry's `session_id`.
    */
   conversation_pins?: Record<string, ConversationPin>;
+  /**
+   * Last address each `[[adb.device]]` (by name) was seen at, verified by
+   * its hardware serial: a phone DHCP moved is looked for there first.
+   */
+  adb_hosts?: Record<string, string>;
   /**
    * Projects the user has deliberately closed, keyed by absolute project
    * path, valued with the ISO time of the close.

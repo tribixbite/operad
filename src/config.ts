@@ -146,6 +146,8 @@ function parseRawConfig(raw: Record<string, unknown>): TmxConfig {
     // Off by default: it restarts every app on the phone. See soft-restart.ts.
     soft_restart: asBool(adbRaw.soft_restart, "adb.soft_restart", false),
     device_reconnect_s: asNumber(adbRaw.device_reconnect_s, "adb.device_reconnect_s", 120),
+    scan_subnets: parseSubnets(adbRaw.scan_subnets),
+    scan_interval_s: asNumber(adbRaw.scan_interval_s, "adb.scan_interval_s", 600),
     devices: parseAdbDevices(adbRaw.device),
   };
 
@@ -418,6 +420,18 @@ function asStringArray(val: unknown, path: string, fallback: string[]): string[]
   throw new ConfigParseError(path, `expected array, got '${typeof val}'`);
 }
 
+/** Parse `adb.scan_subnets`: IPv4 /24 networks ("a.b.c.0/24"; "a.b.c" also accepted). */
+function parseSubnets(val: unknown): string[] {
+  const list = asStringArray(val, "adb.scan_subnets", []);
+  return list.map((raw, i) => {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\.0\/24)?$/.exec(raw.trim());
+    if (!m || m.slice(1).some((o) => Number(o) > 255)) {
+      throw new ConfigParseError(`adb.scan_subnets[${i}]`, `expected an IPv4 /24 such as "192.168.1.0/24", got "${raw}"`);
+    }
+    return `${m[1]}.${m[2]}.${m[3]}.0/24`;
+  });
+}
+
 /** Parse `[[adb.device]]` — the dedicated test devices the dashboard tracks. */
 function parseAdbDevices(val: unknown): AdbExpectedDevice[] {
   if (val == null) return [];
@@ -434,6 +448,7 @@ function parseAdbDevices(val: unknown): AdbExpectedDevice[] {
       port: optNum(d.port, "port"),
       server: optNum(d.server, "server"),
       model: d.model == null ? undefined : asString(d.model, `${path}.model`, ""),
+      serial: d.serial == null ? undefined : asString(d.serial, `${path}.serial`, "").trim() || undefined,
       icon: d.icon == null ? undefined : asEnum(d.icon, [...ADB_DEVICE_ICONS], `${path}.icon`, "phone"),
     };
   });

@@ -242,6 +242,14 @@ describe("RestHandler /api/adb with [[adb.device]]", () => {
     expect((await h.handleDashboardApi("POST", "/api/adb/reconnect/nope", "")).status).toBe(404);
   });
 
+  test("device details: GET only, configured names only, no details for a device that is not online", async () => {
+    expect((await h.handleDashboardApi("POST", "/api/adb/device/Lab%20phone", "")).status).toBe(405);
+    expect((await h.handleDashboardApi("GET", "/api/adb/device/nope", "")).status).toBe(404);
+    const res = await h.handleDashboardApi("GET", "/api/adb/device/Lab%20phone", "");
+    expect(res.status).toBe(200);
+    expect(res.data).toMatchObject({ ok: true, details: null, device: { name: "Lab phone", status: "missing", host: "203.0.113.7" } });
+  });
+
   test("pin-port: POST only, configured names only, refuses a device that is not online", async () => {
     expect((await h.handleDashboardApi("GET", "/api/adb/pin-port/Lab%20phone", "")).status).toBe(405);
     expect((await h.handleDashboardApi("POST", "/api/adb/pin-port/nope", "")).status).toBe(404);
